@@ -1,6 +1,7 @@
 package ingress
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"strings"
@@ -90,18 +91,14 @@ func (a ReqAuthAnn) Process(k store.K8s, annotations ...map[string]string) (err 
 		}
 		a.parent.authRule.Credentials = make(map[string][]byte)
 		for u, pwd := range secret.Data {
-			// If the pwd length is 0, we do not create the user in the userlist
+			pwd = bytes.TrimSpace(pwd)
+			// If the pwd is empty or has spaces, we do not create the user in the userlist
 			// This is not a valid setting
-			if len(pwd) > 0 {
-				if pwd[len(pwd)-1] == '\n' {
-					pwd = pwd[:len(pwd)-1]
-				}
-				if errCred := credentialError(u, pwd); errCred != nil {
-					logger.Warningf("Secret '%s/%s': auth-secret: ignoring user '%s': %s", ns, name, u, errCred)
-					continue
-				}
-				a.parent.authRule.Credentials[u] = pwd
+			if errCred := credentialError(u, pwd); errCred != nil {
+				logger.Warningf("Secret '%s/%s': auth-secret: ignoring user '%s': %s", ns, name, u, errCred)
+				continue
 			}
+			a.parent.authRule.Credentials[u] = pwd
 		}
 	default:
 		err = fmt.Errorf("unknown auth-type annotation '%s'", a.name)
