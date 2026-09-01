@@ -95,7 +95,14 @@ func (a ReqAuthAnn) Process(k store.K8s, annotations ...map[string]string) (err 
 			// If the pwd is empty or has spaces, we do not create the user in the userlist
 			// This is not a valid setting
 			if errCred := credentialError(u, pwd); errCred != nil {
-				logger.Warningf("Secret '%s/%s': auth-secret: ignoring user '%s': %s", ns, name, u, errCred)
+				msg := fmt.Sprintf("Secret '%s/%s': auth-secret: ignoring user '%s': %s", ns, name, u, errCred)
+				if a.parent.ingress != nil {
+					msg = fmt.Sprintf(
+						"Ingress %s/%s: %s",
+						a.parent.ingress.Namespace, a.parent.ingress.Name, msg,
+					)
+				}
+				logger.Warning(msg)
 				continue
 			}
 			a.parent.authRule.Credentials[u] = pwd
