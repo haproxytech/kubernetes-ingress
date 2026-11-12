@@ -92,3 +92,4 @@ allowed:
   - unparsable
   - haproxytech
   - kubeconform
+  - rollout
