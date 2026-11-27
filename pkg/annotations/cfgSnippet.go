@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/go-test/deep"
+	parser "github.com/haproxytech/client-native/v6/config-parser"
 
 	"github.com/haproxytech/kubernetes-ingress/pkg/annotations/common"
 	"github.com/haproxytech/kubernetes-ingress/pkg/annotations/validators"
@@ -133,6 +135,31 @@ func DisableConfigSnippets(disableConfigSnippets string) {
 	cfgSnippet.disabledSnippets = disable
 }
 
+// sectionKeywords lists HAProxy section headers a tenant could use to leave its backend.
+var sectionKeywords = parser.Sections()
+
+// sectionLine returns the first snippet line that would start a new HAProxy section.
+func sectionLine(lines []string) (string, bool) {
+	for _, line := range lines {
+		// Conservative: a stray '\r' must not hide a section header.
+		for _, part := range strings.Split(line, "\r") {
+			fields := strings.Fields(part)
+			if len(fields) == 0 {
+				continue
+			}
+			word, _, _ := strings.Cut(fields[0], "#")
+			// HAProxy unquotes, unescapes and expands words, so these can spell a header.
+			if strings.ContainsAny(word, `"'\$`) {
+				return line, true
+			}
+			if slices.Contains(sectionKeywords, parser.Section(strings.ToLower(word))) {
+				return line, true
+			}
+		}
+	}
+	return "", false
+}
+
 func IsConfigSnippetDisabled(name CfgSnippetType) bool {
 	_, disabled := cfgSnippet.disabledSnippets[name]
 	return disabled
@@ -228,15 +255,23 @@ func (a *CfgSnippet) Process(k store.K8s, annotations ...map[string]string) erro
 				origin := a.service.Namespace + "/" + a.service.Name
 				comment := COMMMENT_SERVICE_PREFIX + a.backend + "/" + origin + COMMENT_ENDING
 				data := strings.Split(strings.Trim(anns[0], "\n"), "\n")
-				data = append([]string{comment}, data...)
-				processConfigSnippet(a.backend, SERVICE_NAME_PREFIX+origin, data, 0)
+				if line, found := sectionLine(data); found {
+					logger.Errorf("backend-config-snippet of service %s ignored: line %q starts a new section", origin, line)
+				} else {
+					data = append([]string{comment}, data...)
+					processConfigSnippet(a.backend, SERVICE_NAME_PREFIX+origin, data, 0)
+				}
 			}
 			if a.ingress != nil && anns[1] != "" {
 				origin := a.ingress.Namespace + "/" + a.ingress.Name
 				comment := COMMMENT_INGRESS_PREFIX + a.backend + "/" + origin + COMMENT_ENDING
 				data := strings.Split(strings.Trim(anns[1], "\n"), "\n")
-				data = append([]string{comment}, data...)
-				processConfigSnippet(a.backend, INGRESS_NAME_PREFIX+origin, data, 0)
+				if line, found := sectionLine(data); found {
+					logger.Errorf("backend-config-snippet of ingress %s ignored: line %q starts a new section", origin, line)
+				} else {
+					data = append([]string{comment}, data...)
+					processConfigSnippet(a.backend, INGRESS_NAME_PREFIX+origin, data, 0)
+				}
 			}
 		}
 	default:

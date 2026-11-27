@@ -14,7 +14,7 @@ require (
 	github.com/google/go-cmp v0.7.0
 	github.com/google/renameio/v2 v2.0.2
 	github.com/haproxytech/client-native/v5 v5.1.30
-	github.com/haproxytech/client-native/v6 v6.2.21
+	github.com/haproxytech/client-native/v6 v6.2.22
 	github.com/haproxytech/go-method-gen v0.1.4
 	github.com/jessevdk/go-flags v1.4.0
 	github.com/pires/go-proxyproto v0.16.0
