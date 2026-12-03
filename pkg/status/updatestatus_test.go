@@ -1,9 +1,17 @@
 package status
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	k8stypes "k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/haproxytech/kubernetes-ingress/pkg/haproxy"
 	"github.com/haproxytech/kubernetes-ingress/pkg/ingress"
@@ -109,4 +117,104 @@ func TestIngressWhichNoLongerQualifiesIsMarked(t *testing.T) {
 
 	require.Equal(t, []string{""}, ing.Addresses,
 		"an ingress which had our addresses and no longer qualifies must be marked, not left as it was")
+}
+
+// publishingManager returns a manager writing to a fake client, with the worker not
+// started: the tests drain the queue themselves, so nothing depends on timing.
+func publishingManager(resource *store.Ingress) (*UpdateStatusManagerImpl, *fake.Clientset) {
+	resource.APIVersion = "networking.k8s.io/v1"
+	client := fake.NewClientset(&networkingv1.Ingress{
+		ObjectMeta: metav1.ObjectMeta{Namespace: resource.Namespace, Name: resource.Name},
+	})
+	return &UpdateStatusManagerImpl{
+		client:       client,
+		ingressClass: "haproxy",
+		pending:      map[k8stypes.NamespacedName]*ingress.Ingress{},
+	}, client
+}
+
+// TestOneWritePerIngressCarriesTheLatestAddresses covers the queue: two address changes
+// before the worker runs must be a single write, of the second set. Two writes would
+// otherwise be sent, and whichever finished last would decide the cluster status.
+func TestOneWritePerIngressCarriesTheLatestAddresses(t *testing.T) {
+	k, resource := storeWithIngress("haproxy", "haproxy.org/ingress-controller/haproxy", nil)
+	m, client := publishingManager(resource)
+
+	for _, addresses := range [][]string{{"192.0.2.1"}, {"192.0.2.2"}} {
+		k.PublishServiceAddresses = addresses
+		m.AddIngress(ingress.New(resource, "haproxy", false, nil))
+		require.NoError(t, m.Update(k, haproxy.HAProxy{}, nil))
+	}
+	require.Len(t, m.pending, 1, "both changes concern the same ingress, so only one write is due")
+
+	// The store keeps moving while the write waits: it must publish the queued snapshot.
+	resource.Addresses = []string{"203.0.113.9"}
+
+	m.publish()
+
+	got, err := client.NetworkingV1().Ingresses("ns").Get(context.Background(), "app", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, []networkingv1.IngressLoadBalancerIngress{{IP: "192.0.2.2"}}, got.Status.LoadBalancer.Ingress)
+
+	writes := 0
+	for _, action := range client.Actions() {
+		if action.GetVerb() == "update" {
+			writes++
+		}
+	}
+	require.Equal(t, 1, writes, "a coalesced change must be written once, not once per update")
+	require.Empty(t, m.pending, "a write which succeeded must not be queued again")
+}
+
+// TestDeletedIngressIsNotRetriedForever pins the way out of the queue for an ingress which
+// disappeared before its status could be written.
+func TestDeletedIngressIsNotRetriedForever(t *testing.T) {
+	k, resource := storeWithIngress("haproxy", "haproxy.org/ingress-controller/haproxy", nil)
+	m, client := publishingManager(resource)
+
+	k.PublishServiceAddresses = []string{"192.0.2.1"}
+	m.AddIngress(ingress.New(resource, "haproxy", false, nil))
+	require.NoError(t, m.Update(k, haproxy.HAProxy{}, nil))
+
+	require.NoError(t, client.NetworkingV1().Ingresses("ns").Delete(context.Background(), "app", metav1.DeleteOptions{}))
+
+	m.publish()
+
+	require.Empty(t, m.pending, "an ingress which no longer exists must not be retried")
+}
+
+// TestFailedWriteIsRetriedUnlessANewerSnapshotIsQueued pins both halves of the retry rule:
+// a failure stays queued, but it does not replace a snapshot queued while it was in flight.
+func TestFailedWriteIsRetriedUnlessANewerSnapshotIsQueued(t *testing.T) {
+	k, resource := storeWithIngress("haproxy", "haproxy.org/ingress-controller/haproxy", nil)
+	m, client := publishingManager(resource)
+
+	k.PublishServiceAddresses = []string{"192.0.2.1"}
+	m.AddIngress(ingress.New(resource, "haproxy", false, nil))
+	require.NoError(t, m.Update(k, haproxy.HAProxy{}, nil))
+
+	failed := false
+	client.PrependReactor("update", "ingresses", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if failed {
+			return false, nil, nil
+		}
+		failed = true
+		// A newer snapshot arrives while this write is in flight.
+		k.PublishServiceAddresses = []string{"192.0.2.2"}
+		m.AddIngress(ingress.New(resource, "haproxy", false, nil))
+		require.NoError(t, m.Update(k, haproxy.HAProxy{}, nil))
+		return true, nil, errors.New("write refused")
+	})
+
+	m.publish()
+
+	queued, ok := m.pending[k8stypes.NamespacedName{Namespace: "ns", Name: "app"}]
+	require.True(t, ok, "a write which failed must be retried")
+	require.Equal(t, []string{"192.0.2.2"}, queued.GetAddresses(), "the retry must not bring the older snapshot back")
+
+	m.publish()
+
+	got, err := client.NetworkingV1().Ingresses("ns").Get(context.Background(), "app", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, []networkingv1.IngressLoadBalancerIngress{{IP: "192.0.2.2"}}, got.Status.LoadBalancer.Ingress)
 }

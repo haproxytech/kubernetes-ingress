@@ -15,6 +15,7 @@
 package ingress
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/haproxytech/kubernetes-ingress/pkg/annotations"
@@ -369,6 +370,17 @@ func (i *Ingress) Update(k store.K8s, h haproxy.HAProxy, a annotations.Annotatio
 
 func (i Ingress) GetAddresses() []string {
 	return i.resource.Addresses
+}
+
+// StatusSnapshot returns an ingress holding its own copy of the resource, addresses
+// included. Only the fields UpdateStatus reads are copied; the rest stays shared and is
+// never touched there.
+func (i *Ingress) StatusSnapshot() *Ingress {
+	snapshot := *i
+	resource := *i.resource
+	resource.Addresses = slices.Clone(i.resource.Addresses)
+	snapshot.resource = &resource
+	return &snapshot
 }
 
 func (i *Ingress) SetAddresses(addresses []string) {
