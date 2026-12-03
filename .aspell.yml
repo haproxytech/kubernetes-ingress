@@ -91,3 +91,4 @@ allowed:
   - statx
   - unparsable
   - haproxytech
+  - kubeconform

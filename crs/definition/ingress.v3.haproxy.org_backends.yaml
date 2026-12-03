@@ -5277,7 +5277,6 @@ spec:
                   required:
                     - enabled
                   type: object
-              required: []
               type: object
           required:
             - spec
