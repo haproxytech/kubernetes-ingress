@@ -105,8 +105,8 @@ github.com/google/renameio/v2 v2.0.2 h1:qKZs+tfn+arruZZhQ7TKC/ergJunuJicWS6gLDt/
 github.com/google/renameio/v2 v2.0.2/go.mod h1:OX+G6WHHpHq3NVj7cAOleLOwJfcQ1s3uUJQCrr78SWo=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
 github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
-github.com/haproxytech/client-native/v5 v5.1.30 h1:M5e0l5PbeP0/dMoxmuUREDas5Thy8g6hIy4am90gZWM=
-github.com/haproxytech/client-native/v5 v5.1.30/go.mod h1:UeKr4ctAynAZYOGAwDqGeq8nhA8b1op4kI8StwqcO/w=
+github.com/haproxytech/client-native/v5 v5.1.31 h1:OiXaoPhFP67dz7rCYO+sRbBnaIt1U0MJOK2Lz90PkhQ=
+github.com/haproxytech/client-native/v5 v5.1.31/go.mod h1:xeu5lA79bQdgvll911DCWV6hOyqdZn5tNnAAs27eQV8=
 github.com/haproxytech/client-native/v6 v6.2.22 h1:kQ7H+GTm/7JRL65i/eYzd1yoijFU0P4dnAepWDJIKkM=
 github.com/haproxytech/client-native/v6 v6.2.22/go.mod h1:M5So+SXUh7td6d/AqhtDiO+mjKG7A4qd6JIyC+fns+M=
 github.com/haproxytech/go-logger v1.1.0 h1:HgGtYaI1ApkvbQdsm7f9AzQQoxTB7w37criTflh7IQE=
