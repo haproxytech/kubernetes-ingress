@@ -5129,7 +5129,6 @@ spec:
                 use_fcgi_app:
                   description: use fcgi app
                   type: string
-              required: []
               type: object
           required:
             - spec

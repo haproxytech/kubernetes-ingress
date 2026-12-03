@@ -91,3 +91,4 @@ allowed:
   - runnable
   - statx
   - unparsable
+  - kubeconform
