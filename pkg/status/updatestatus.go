@@ -1,13 +1,21 @@
 package status
 
 import (
+	"sync"
+	"time"
+
 	"github.com/haproxytech/kubernetes-ingress/pkg/annotations"
 	"github.com/haproxytech/kubernetes-ingress/pkg/haproxy"
 	"github.com/haproxytech/kubernetes-ingress/pkg/ingress"
 	"github.com/haproxytech/kubernetes-ingress/pkg/store"
 	"github.com/haproxytech/kubernetes-ingress/pkg/utils"
+	k8serror "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 )
+
+// publishInterval bounds how long a status write waits in the queue. It paces retries too.
+const publishInterval = time.Second
 
 var logger = utils.GetLogger()
 
@@ -17,29 +25,39 @@ type UpdateStatusManager interface {
 }
 
 type UpdateStatusManagerImpl struct {
-	client                     *kubernetes.Clientset
+	client                     kubernetes.Interface
 	ingressClass               string
 	updateIngresses            []*ingress.Ingress
 	emptyIngressClass          bool
 	disableIngressStatusUpdate bool
+
+	// What each ingress must publish, by namespace/name.
+	// A single worker drains it, so writes land one at a time and in queue order.
+	// A newer snapshot of an ingress replaces the one still waiting, which coalesces bursts.
+	pending map[types.NamespacedName]*ingress.Ingress
+	mu      sync.Mutex
 }
 
 func New(client *kubernetes.Clientset, ingressClass string, emptyIngressClass bool, disableIngressStatusUpdate bool) UpdateStatusManager {
-	return &UpdateStatusManagerImpl{
+	m := &UpdateStatusManagerImpl{
 		client:                     client,
 		ingressClass:               ingressClass,
 		emptyIngressClass:          emptyIngressClass,
 		disableIngressStatusUpdate: disableIngressStatusUpdate,
+		pending:                    map[types.NamespacedName]*ingress.Ingress{},
 	}
+	if !disableIngressStatusUpdate {
+		go m.publishLoop()
+	}
+	return m
 }
 
 func (m *UpdateStatusManagerImpl) AddIngress(ingress *ingress.Ingress) {
 	m.updateIngresses = append(m.updateIngresses, ingress)
 }
 
-// Update returns no error on purpose: the API calls happen in a goroutine which outlives
-// this call, so nothing it could report would still be collectable here. It logs its own
-// failures instead.
+// Update returns no error on purpose: it only queues what has to be published. The worker
+// does the API calls, and logs and retries their failures itself.
 func (m *UpdateStatusManagerImpl) Update(k store.K8s, h haproxy.HAProxy, a annotations.Annotations) error {
 	ingresses := m.updateIngresses
 
@@ -82,14 +100,12 @@ func (m *UpdateStatusManagerImpl) Update(k store.K8s, h haproxy.HAProxy, a annot
 		ingressesToUpdate = append(ingressesToUpdate, ing)
 	}
 
-	if len(ingressesToUpdate) > 0 {
-		go func() {
-			for _, ing := range ingressesToUpdate {
-				if ing != nil {
-					logger.Error(ing.UpdateStatus(m.client, m.disableIngressStatusUpdate))
-				}
-			}
-		}()
+	if len(ingressesToUpdate) > 0 && !m.disableIngressStatusUpdate {
+		m.mu.Lock()
+		for _, ing := range ingressesToUpdate {
+			m.pending[ing.GetNamespacedName()] = ing.StatusSnapshot()
+		}
+		m.mu.Unlock()
 	}
 
 	// UpdateAllIngresses is not reset here: this store is a copy, handlers receiving it by
@@ -97,4 +113,39 @@ func (m *UpdateStatusManagerImpl) Update(k store.K8s, h haproxy.HAProxy, a annot
 	// consumes it, with the Status fields it belongs with.
 	m.updateIngresses = nil
 	return nil
+}
+
+// publishLoop drains the queue on a timer.
+func (m *UpdateStatusManagerImpl) publishLoop() {
+	ticker := time.NewTicker(publishInterval)
+	defer ticker.Stop()
+	for range ticker.C {
+		m.publish()
+	}
+}
+
+// publish takes the queue and writes each entry. A failed write goes back for the next
+// tick, unless a newer snapshot of that ingress arrived while it was in flight.
+func (m *UpdateStatusManagerImpl) publish() {
+	m.mu.Lock()
+	batch := m.pending
+	m.pending = map[types.NamespacedName]*ingress.Ingress{}
+	m.mu.Unlock()
+
+	for key, ing := range batch {
+		err := ing.UpdateStatus(m.client, m.disableIngressStatusUpdate)
+		if err == nil {
+			continue
+		}
+		logger.Error(err)
+		// Keeping on retrying a deleted ingress would go on forever
+		if k8serror.IsNotFound(err) {
+			continue
+		}
+		m.mu.Lock()
+		if _, replaced := m.pending[key]; !replaced {
+			m.pending[key] = ing
+		}
+		m.mu.Unlock()
+	}
 }
