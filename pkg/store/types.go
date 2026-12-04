@@ -102,6 +102,9 @@ type RuntimeBackend struct {
 	Name            string
 	HAProxySrvs     map[string]*HAProxySrv
 	DynUpdateFailed bool
+	// Referenced keeps an empty, still-rendered backend's identity available for
+	// runtime additions when endpoints return. Successful Clean resets it.
+	Referenced bool
 }
 
 // Namespace is useful data from k8s structures about namespace

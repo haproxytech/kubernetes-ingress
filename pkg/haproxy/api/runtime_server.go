@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -89,7 +90,7 @@ func buildAddServerSpec(server models.Server, backend *models.Backend, sectionDe
 // Options the runtime rejects make `add server` fail; the caller then falls back to a config write and reload.
 func (c *clientNative) BackendServerRuntimeCreate(backend *models.Backend, server models.Server, sectionDefaults *models.DefaultServer) error {
 	backendName := backend.Name
-	runtime, err := c.nativeAPI.Runtime()
+	target, err := runtimeServerTarget(backendName, server.Name)
 	if err != nil {
 		return err
 	}
@@ -103,23 +104,26 @@ func (c *clientNative) BackendServerRuntimeCreate(backend *models.Backend, serve
 	if err != nil {
 		return fail(err)
 	}
+	if strings.ContainsAny(spec.Args, ";\r\n") {
+		return fail(errors.New("invalid separator in runtime server arguments"))
+	}
 	utils.GetLogger().Infof("[RUNTIME] [BACKEND] [SERVER] [CREATE] add server %s/%s %s", backendName, server.Name, spec.Args)
-	if err := runtime.AddServer(backendName, server.Name, spec.Args); err != nil {
+	if _, err := c.executeServerCommand("add server " + target + " " + spec.Args); err != nil {
 		return fail(err)
 	}
 	// Dynamic servers start with checks off; enable them explicitly.
 	if spec.EnableHealth {
-		if err := runtime.EnableServerHealth(backendName, server.Name); err != nil {
+		if _, err := c.executeServerCommand("enable health " + target); err != nil {
 			return fail(err)
 		}
 	}
 	if spec.EnableAgent {
-		if err := runtime.EnableAgentCheck(backendName, server.Name); err != nil {
+		if _, err := c.executeServerCommand("enable agent " + target); err != nil {
 			return fail(err)
 		}
 	}
 	if server.Maintenance != "enabled" {
-		if err := runtime.EnableServer(backendName, server.Name); err != nil {
+		if _, err := c.executeServerCommand("enable server " + target); err != nil {
 			return fail(err)
 		}
 	}
@@ -134,21 +138,53 @@ func serializeDefaultServerOptions(s *models.DefaultServer) string {
 	return strings.TrimSpace(cp_params.ServerOptionsString(serverParams))
 }
 
-// BackendServerRuntimeDelete will use the Runtime socket to delete a Backend server
-// The runtime commands status are stored in the RuntimeUpdateTracker
-func (c *clientNative) BackendServerRuntimeDelete(backendName, serverName string) (err error) {
-	// runtime socket
-	runtime, err := c.nativeAPI.Runtime()
+// BackendServerRuntimeDisable puts a server of the running process in MAINT.
+// The runtime command status is stored in the RuntimeUpdateTracker
+func (c *clientNative) BackendServerRuntimeDisable(backendName, serverName string) error {
+	target, err := runtimeServerTarget(backendName, serverName)
 	if err != nil {
 		return err
 	}
-
-	// Command status tracker
 	tracker := rutracker.GetRuntimeUpdateTracker()
+	if _, err := c.executeServerCommand("set server " + target + " state maint"); err != nil {
+		tracker.TrackCommandForServer(backendName, serverName, rutracker.TypeMaintenance, rutracker.StatusData{
+			Status: rutracker.StatusFailure,
+			Error:  err,
+		})
+		return err
+	}
+	tracker.TrackCommandForServer(backendName, serverName, rutracker.TypeMaintenance, rutracker.StatusData{
+		Status: rutracker.StatusSuccess,
+	})
+	return nil
+}
 
-	err = runtime.DeleteServer(backendName, serverName)
+// BackendServerRuntimeEnable reuses an existing server without changing its target.
+func (c *clientNative) BackendServerRuntimeEnable(backendName, serverName string) error {
+	target, err := runtimeServerTarget(backendName, serverName)
+	if err != nil {
+		return err
+	}
+	_, err = c.executeServerCommand("enable server " + target)
+	data := rutracker.StatusData{Status: rutracker.StatusSuccess}
+	if err != nil {
+		data = rutracker.StatusData{Status: rutracker.StatusFailure, Error: err}
+	}
+	rutracker.GetRuntimeUpdateTracker().TrackCommandForServer(backendName, serverName, rutracker.TypeUpdate, data)
+	return err
+}
+
+// BackendServerRuntimeDelete will use the Runtime socket to delete a Backend server
+// The runtime commands status are stored in the RuntimeUpdateTracker
+func (c *clientNative) BackendServerRuntimeDelete(backendName, serverName string) (err error) {
+	target, err := runtimeServerTarget(backendName, serverName)
+	if err != nil {
+		return err
+	}
+	tracker := rutracker.GetRuntimeUpdateTracker()
+	_, err = c.executeServerCommand("del server " + target)
 	utils.GetLogger().Debugf("[RUNTIME] [BACKEND] [SERVER] [DEL] del server %s/%s", backendName, serverName)
-	if err != nil && !strings.Contains(err.Error(), "No such server") && !strings.Contains(err.Error(), "No such backend") {
+	if err != nil && !runtimeTargetAbsent(err) {
 		tracker.TrackCommandForServer(backendName, serverName, rutracker.TypeDeletion, rutracker.StatusData{
 			Status: rutracker.StatusFailure,
 			Error:  err,

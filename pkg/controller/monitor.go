@@ -33,15 +33,19 @@ func (c *HAProxyController) SyncData() {
 		switch job.SyncType {
 		case k8ssync.COMMAND:
 			c.auxCfgManager()
-			// create a NeedAction function.
-			if hadChanges || instance.NeedReload() {
+			switch {
+			case hadChanges || instance.NeedReload():
 				c.updateHAProxy()
 				hadChanges = false
-				if job.EventProcessed != nil {
-					close(job.EventProcessed)
-				}
-				continue
+			case c.store.HasPendingServerWork():
+				// No change and no reload: pending server work converges
+				// without re-rendering the configuration.
+				c.retryPendingServerWork()
 			}
+			if job.EventProcessed != nil {
+				close(job.EventProcessed)
+			}
+			continue
 		case k8ssync.CR_GLOBAL:
 			var data *v3.Global
 			if job.Data != nil {

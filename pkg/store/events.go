@@ -158,65 +158,36 @@ func (k *K8s) EventEndpoints(ns *Namespace, data *Endpoints, syncHAproxySrvs fun
 	}
 	logger.Tracef("Treating endpoints event %+v", *data)
 	ns.Endpoints[data.Service][data.SliceName] = data
+	// ExternalName servers are DNS targets, not pod endpoints. Keep orphan
+	// slices for a later type change, but do not apply them to DNS removals.
+	if service := ns.Services[data.Service]; service != nil && service.DNS != "" {
+		return false
+	}
 
 	endpoints := getEndpoints(ns.Endpoints[data.Service])
 	logger.Tracef("service %s : endpoints list %+v", data.Service, endpoints)
-	_, ok := ns.HAProxyRuntime[data.Service]
-	if !ok {
+	if ns.HAProxyRuntime[data.Service] == nil {
 		ns.HAProxyRuntime[data.Service] = make(map[string]*RuntimeBackend)
 	}
-	logger.Tracef("service %s : number of already existing backend(s) in this transaction for this endpoint: %d", data.Service, len(ns.HAProxyRuntime[data.Service]))
-	// Standalone
-	_, ok = ns.HAProxyRuntimeStandalone[data.Service]
-	if !ok {
-		ns.HAProxyRuntimeStandalone[data.Service] = make(map[string]map[string]*RuntimeBackend)
-	}
-	for key, value := range ns.HAProxyRuntime[data.Service] {
-		logger.Tracef("service %s : port name %s, backend %+v", data.Service, key, *value)
-	}
-	// Standalone
-	for portName, backendsNames := range ns.HAProxyRuntimeStandalone[data.Service] {
-		for backendName := range backendsNames {
-			logger.Tracef("service %s : port name %s, backend %+v", data.Service, portName, backendName)
+	ports := map[string]struct{}{}
+	for port := range endpoints {
+		ports[port] = struct{}{}
+		if ns.HAProxyRuntime[data.Service][port] == nil {
+			ns.HAProxyRuntime[data.Service][port] = &RuntimeBackend{}
 		}
 	}
-	if len(endpoints) == 0 {
-		for _, runtimeBackend := range ns.HAProxyRuntime[data.Service] {
-			runtimeBackend.Endpoints = RuntimeEndpoints{}
-			for _, haproxySrv := range runtimeBackend.HAProxySrvs {
-				haproxySrv.Address = ""
-				haproxySrv.Port = 1
-				haproxySrv.Modified = true
-			}
-		}
+	for port := range ns.HAProxyRuntime[data.Service] {
+		ports[port] = struct{}{}
 	}
-	for portName, portEndpoints := range endpoints {
-		// Make a copy of endpoints for potential standalone runtime backend
-		// as these endpoints are consumed/removed in the process
-		backendEndpoints := utils.CopyMap(portEndpoints)
-		newBackend := &RuntimeBackend{Endpoints: portEndpoints}
-		backend, ok := ns.HAProxyRuntime[data.Service][portName]
-		// Make a copy of haproxy server list for potential standalone runtime backend
-		// as this servere list is modified in the process
-		var backendHAProxySrvs map[string]*HAProxySrv
-		if ok {
-			backendHAProxySrvs = utils.CopyMapFunc(backend.HAProxySrvs, utils.CopyPointer)
-			newBackend.HAProxySrvs = backend.HAProxySrvs
-			newBackend.Name = backend.Name
-			logger.Warning(syncHAproxySrvs(newBackend))
+	for port := range ns.HAProxyRuntimeStandalone[data.Service] {
+		ports[port] = struct{}{}
+	}
+	for port := range ports {
+		if backend := ns.HAProxyRuntime[data.Service][port]; backend != nil {
+			reconcileRuntimeEndpoints(backend, endpoints[port], syncHAproxySrvs)
 		}
-		ns.HAProxyRuntime[data.Service][portName] = newBackend
-
-		// Reprocuce the same steps ar regular runtime backend for each standalone runtime backend
-		// referring to the same port and service
-		for standaloneBackendName, standaloneRuntimeBackend := range ns.HAProxyRuntimeStandalone[data.Service][portName] {
-			// Make own copy of regular runtime backend endpoints
-			standaloneNewBackend := &RuntimeBackend{Endpoints: utils.CopyMap(backendEndpoints)}
-			// Make own copy of regular runtime backend portEndpoint servers list
-			standaloneNewBackend.HAProxySrvs = utils.CopyMapFunc(backendHAProxySrvs, utils.CopyPointer)
-			standaloneNewBackend.Name = standaloneRuntimeBackend.Name
-			logger.Warning(syncHAproxySrvs(standaloneNewBackend))
-			ns.HAProxyRuntimeStandalone[data.Service][portName][standaloneBackendName] = standaloneNewBackend
+		for _, backend := range ns.HAProxyRuntimeStandalone[data.Service][port] {
+			reconcileRuntimeEndpoints(backend, endpoints[port], syncHAproxySrvs)
 		}
 	}
 	return true

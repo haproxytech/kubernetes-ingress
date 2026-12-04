@@ -143,26 +143,21 @@ func (k *K8s) Clean() {
 				data.Status = EMPTY
 			}
 		}
-		for _, serviceEndpointSlices := range namespace.Endpoints {
-			for _, slice := range serviceEndpointSlices {
-				switch slice.Status {
-				case DELETED:
-					delete(namespace.Endpoints[slice.Service], slice.SliceName)
-					if len(namespace.Endpoints[slice.Service]) == 0 {
-						delete(namespace.Endpoints, slice.Service)
-						delete(namespace.HAProxyRuntime, slice.Service)
-						delete(namespace.HAProxyRuntimeStandalone, slice.Service)
-					}
-				default:
+		for service, slices := range namespace.Endpoints {
+			for name, slice := range slices {
+				if slice.Status == DELETED {
+					delete(slices, name)
+				} else {
 					slice.Status = EMPTY
-					for _, backend := range namespace.HAProxyRuntime[slice.Service] {
-						for _, srv := range backend.HAProxySrvs {
-							srv.Modified = false
-						}
-					}
 				}
 			}
+			if len(slices) == 0 {
+				delete(namespace.Endpoints, service)
+			}
 		}
+		// A missing slice does not mean the process finished draining. Consume
+		// confirmed tombstones only after commit; retain unresolved runtime owners.
+		cleanRuntimeOwners(namespace)
 		for _, data := range namespace.Secret {
 			switch data.Status {
 			case DELETED:

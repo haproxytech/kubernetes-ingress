@@ -1,9 +1,15 @@
 package api
 
 import (
+	"context"
+	"path/filepath"
 	"testing"
 
+	clientnative "github.com/haproxytech/client-native/v6"
 	"github.com/haproxytech/client-native/v6/models"
+	"github.com/haproxytech/client-native/v6/options"
+	"github.com/haproxytech/client-native/v6/runtime"
+	runtimeoptions "github.com/haproxytech/client-native/v6/runtime/options"
 	"github.com/haproxytech/kubernetes-ingress/pkg/utils"
 	"github.com/stretchr/testify/require"
 )
@@ -185,4 +191,57 @@ func TestBuildAddServerSpecKeepsExplicitNoCheckSSLInClear(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, spec.Args, " ssl")
 	require.NotContains(t, spec.Args, "check-ssl")
+}
+
+// TestRuntimeServerPresent distinguishes a server genuinely absent from the
+// running process from a response that could not be read: only a complete,
+// valid version-1 state table proves absence.
+func TestRuntimeServerPresent(t *testing.T) {
+	table := "1\n" + runtimeStateHeader + "\n" + runtimeStateRow("SRV_live", "0")
+
+	tests := []struct {
+		name    string
+		raw     string
+		server  string
+		present bool
+		wantErr bool
+	}{
+		{name: "server in the process", raw: table, server: "SRV_live", present: true},
+		{name: "server absent from a complete table", raw: table, server: "SRV_stale"},
+		{name: "socket permission error is not an absence", raw: "[3]: Permission denied\n", server: "SRV_stale", wantErr: true},
+		{name: "unsupported output format is not an absence", raw: "2\n2 be 1 SRV_live 10.0.0.2 80\n", server: "SRV_live", wantErr: true},
+		{name: "truncated row is not an absence", raw: "1\n2 be 1\n", server: "SRV_live", wantErr: true},
+		{name: "empty response is not an absence", raw: "", server: "SRV_live", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			state, err := parseRuntimeServerState(tt.raw, "be", tt.server)
+			present := state != nil
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.present, present)
+		})
+	}
+}
+
+// TestBackendServerRuntimeGetConfiguredSocketFailure proves a configured socket
+// that cannot be reached surfaces as an error: client-native's GetServerState
+// discards the transport error and turns every nil result into ErrNotFound, so
+// the probe must not build on it.
+func TestBackendServerRuntimeGetConfiguredSocketFailure(t *testing.T) {
+	c, conf := newTransactionTestClient(t)
+	rt, err := runtime.New(context.Background(),
+		runtimeoptions.Socket(filepath.Join(t.TempDir(), "missing.sock")),
+		runtimeoptions.DoNotCheckRuntimeOnInit)
+	require.NoError(t, err)
+	c.nativeAPI, err = clientnative.New(context.Background(),
+		options.Configuration(conf), options.Runtime(rt))
+	require.NoError(t, err)
+
+	state, err := c.BackendServerRuntimeGet("be", "SRV_stale")
+	require.Error(t, err, "an unreachable socket must not be reported as a confirmed absence")
+	require.Nil(t, state)
 }
