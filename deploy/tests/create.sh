@@ -2,9 +2,17 @@
 set -e
 clustername=${1:-dev}
 dockerfile=${CUSTOMDOCKERFILE:-build/Dockerfile}
-command -v kind >/dev/null 2>&1 || { echo >&2 "Kind not installed.  Aborting."; exit 1; }
-command -v kubectl >/dev/null 2>&1 || { echo >&2 "Kubectl not installed.  Aborting."; exit 1; }
 DIR=$(dirname "$0")
+# `task tools-install` installs the pinned kind under /<TMP>/kind/<version>/,
+# the same layout the CI runner uses. Fall back to PATH only when absent.
+KIND_VERSION=$(sed -n 's/^ *KIND_VERSION: *//p' "$DIR/../../taskfile/.tools.yml" 2>/dev/null)
+KIND_BIN=${KIND_BIN:-/"${TMP:-tmp}"/kind/$KIND_VERSION/kind}
+if ! command -v "$KIND_BIN" >/dev/null 2>&1; then
+  command -v kind >/dev/null 2>&1 || { echo >&2 "Kind not installed.  Aborting."; exit 1; }
+  KIND_BIN=kind
+  echo >&2 "using kind from PATH: $(command -v kind)"
+fi
+command -v kubectl >/dev/null 2>&1 || { echo >&2 "Kubectl not installed.  Aborting."; exit 1; }
 
 printf %80s |tr " " "="; echo ""
 if [ -n "${CI_ENV}" ]; then
@@ -18,23 +26,23 @@ if [ -n "${CI_ENV}" ]; then
   fi
 
   echo "loading image of ingress controller in kind"
-  kind load docker-image haproxytech/kubernetes-ingress:latest  --name=$clustername
+  "$KIND_BIN" load docker-image haproxytech/kubernetes-ingress:latest  --name=$clustername
 elif [ -n "${K8S_IC_STABLE}" ]; then
-  kind delete cluster --name $clustername
-  kind create cluster --name $clustername --config $DIR/kind-config.yaml
+  "$KIND_BIN" delete cluster --name $clustername
+  "$KIND_BIN" create cluster --name $clustername --config $DIR/kind-config.yaml
 
   echo "using last stable image for ingress controller"
   docker pull haproxytech/kubernetes-ingress:latest
-  kind load docker-image haproxytech/kubernetes-ingress:latest  --name=$clustername
+  "$KIND_BIN" load docker-image haproxytech/kubernetes-ingress:latest  --name=$clustername
 else
-  kind delete cluster --name $clustername
-  kind create cluster --name $clustername --config $DIR/kind-config.yaml
+  "$KIND_BIN" delete cluster --name $clustername
+  "$KIND_BIN" create cluster --name $clustername --config $DIR/kind-config.yaml
 
   echo "building image for ingress controller"
   docker build -t haproxytech/kubernetes-ingress -f "${dockerfile}" .
 
   echo "loading image of ingress controller in kind"
-  kind load docker-image haproxytech/kubernetes-ingress:latest  --name=$clustername
+  "$KIND_BIN" load docker-image haproxytech/kubernetes-ingress:latest  --name=$clustername
 fi
 
 printf %80s |tr " " "="; echo ""
@@ -46,9 +54,9 @@ else
   docker build --build-arg TARGETPLATFORM="linux/amd64" -t haproxytech/proxy-protocol -f deploy/tests/images/proxy-protocol/Dockerfile deploy/tests/images/proxy-protocol
 fi
 echo "loading image http-echo in kind"
-kind load docker-image haproxytech/http-echo:latest --name=$clustername
+"$KIND_BIN" load docker-image haproxytech/http-echo:latest --name=$clustername
 echo "loading image proxy-protocol in kind"
-kind load docker-image haproxytech/proxy-protocol:latest --name=$clustername
+"$KIND_BIN" load docker-image haproxytech/proxy-protocol:latest --name=$clustername
 
 printf %80s |tr " " "="; echo ""
 echo "Create HAProxy namespace ..."
