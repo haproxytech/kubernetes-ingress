@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/go-test/deep"
 
@@ -37,7 +38,6 @@ import (
 	k8ssync "github.com/haproxytech/kubernetes-ingress/pkg/k8s/sync"
 	"github.com/haproxytech/kubernetes-ingress/pkg/metrics"
 	"github.com/haproxytech/kubernetes-ingress/pkg/route"
-	rutracker "github.com/haproxytech/kubernetes-ingress/pkg/runtime-update-tracker"
 	"github.com/haproxytech/kubernetes-ingress/pkg/status"
 	"github.com/haproxytech/kubernetes-ingress/pkg/store"
 	"github.com/haproxytech/kubernetes-ingress/pkg/utils"
@@ -69,6 +69,14 @@ type HAProxyController struct {
 	// deterministically selected to provide the frontends' default backend.
 	// Reset before each processIngress() run and consumed by setIngressDefaultBackend().
 	defaultBackend *store.Ingress
+	// syncFailed marks a sync that did not complete: the configuration file may
+	// still hold servers the store dropped, so quiet retries of pending server
+	// work fall back to a full sync instead of the socket-only path.
+	syncFailed bool
+	// serverWorkFailures counts consecutive failed quiet retries of pending
+	// server work; serverWorkRetryDue holds the end of the current backoff.
+	serverWorkFailures int
+	serverWorkRetryDue time.Time
 }
 
 // Wrapping a Native-Client transaction and commit it.
@@ -129,12 +137,12 @@ func (c *HAProxyController) updateHAProxy() {
 	err = c.haproxy.APIStartTransaction()
 	if err != nil {
 		logger.Error(err)
+		c.syncFailed = true
 		return
 	}
 	defer func() {
 		c.haproxy.APIDisposeTransaction()
 		instance.Reset()
-		rutracker.GetRuntimeUpdateTracker().Reset()
 		c.publishRejectedCRs()
 	}()
 	// First log here that will contain the "transactionID" field (added in APIStartTransaction)
@@ -171,6 +179,9 @@ func (c *HAProxyController) updateHAProxy() {
 		logger.Error(handler.Update(c.store, c.haproxy, c.annotations))
 	}
 
+	// Rendering first lets returning endpoints cancel/reuse their tombstones.
+	// This sweep is deletion-only: endpoint worklists have already been consumed.
+	c.reconcilePendingServers()
 	fs.Writer.WaitUntilWritesDone()
 
 	err = c.haproxy.APIFinalCommitTransaction()
@@ -190,6 +201,7 @@ func (c *HAProxyController) updateHAProxy() {
 		}
 		// If any error not from a custom resource then pop the previous state of backends
 		logger.Error(c.haproxy.PopPreviousBackends())
+		c.syncFailed = true
 		return
 	}
 
@@ -221,17 +233,21 @@ func (c *HAProxyController) updateHAProxy() {
 				c.updateHAProxy()
 				return
 			}
-			// If any error not from a custom resource then pop the previous state of backends
+			// The file committed but the process did not accept it. Preserve store
+			// obligations exactly as for a failed commit; do not fall through to Clean.
 			logger.Error(c.haproxy.PopPreviousBackends())
-		} else {
-			logger.Info("HAProxy reloaded")
-			c.prometheusMetricsManager.UpdateReloadMetrics(err)
+			c.syncFailed = true
+			return
 		}
+		logger.Info("HAProxy reloaded")
+		c.prometheusMetricsManager.UpdateReloadMetrics(err)
 	}
 
 	c.clean(false)
 	// If transaction succeeds thenpush backends state for any future recover.
 	logger.Error(c.haproxy.PushPreviousBackends())
+	c.syncFailed = false
+	c.serverWorkFailures, c.serverWorkRetryDue = 0, time.Time{}
 	logger.Trace("HAProxy config sync ended")
 }
 

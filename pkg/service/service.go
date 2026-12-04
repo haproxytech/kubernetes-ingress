@@ -143,7 +143,7 @@ func (s *Service) GetBackendName() (name string, err error) {
 	resourceNamespace := s.resource.Namespace
 	prefixSvc := "svc_"
 	resourceName := prefixSvc + s.resource.Name
-	if s.IsStandalone() && s.ingress != nil && s.ingress.Name != "" {
+	if s.hasStandaloneBackend() {
 		resourceName = s.ingress.Name + "_" + prefixSvc + s.resource.Name
 		resourceNamespace = s.ingress.Namespace
 	}

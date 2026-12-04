@@ -30,12 +30,14 @@ const (
 	StatusUnknown = "Unknown"
 	StatusSuccess = "Success"
 	StatusFailure = "Failure"
+	StatusPending = "Pending"
 )
 
 const (
-	TypeCreation = "Create"
-	TypeDeletion = "Delete"
-	TypeUpdate   = "Update"
+	TypeCreation    = "Create"
+	TypeDeletion    = "Delete"
+	TypeUpdate      = "Update"
+	TypeMaintenance = "Maintenance"
 )
 
 type TrackingData struct {
@@ -96,13 +98,17 @@ func (rut *RuntimeUpdateTracker) TrackCommandForServer(backendName, serverName s
 			// New backend, not yet reloaded into haproxy: the reload creates the server anyway.
 			utils.GetLogger().Debugf("[RUNTIME] [SERVER] [%s] - %s: backend not in running process yet", ruType, key)
 		} else {
-			utils.GetLogger().Infof("[RUNTIME] [SERVER] [%s] - failure - %s [trigger reload]. err: %v", ruType, key, data.Error)
+			utils.GetLogger().Debugf("[RUNTIME] [SERVER] [%s] - failure - %s. err: %v", ruType, key, data.Error)
 		}
 	case StatusSuccess:
 		utils.GetLogger().Debugf("[RUNTIME] [SERVER] [%s] - success - %s ", ruType, key)
 	}
 
 	trackingDatas := rut.server[key]
+	if ruType == TypeCreation || ruType == TypeUpdate || ruType == TypeMaintenance {
+		// A new mutation invalidates evidence about an earlier removal in this cycle.
+		delete(trackingDatas.CommandsStatus, TypeDeletion)
+	}
 	// Global Status
 	switch ruType {
 	case TypeCreation, TypeUpdate:
@@ -131,4 +137,15 @@ func (rut *RuntimeUpdateTracker) GlobalStatusForServer(backendName, serverName s
 	}
 	status := trackingDatas.GlobalStatus
 	return status
+}
+
+// CommandStatusForServer exposes same-cycle evidence; Reset discards it after
+// every transaction, including failed ones.
+func (rut *RuntimeUpdateTracker) CommandStatusForServer(backendName, serverName string, command RuntimeCommandType) StatusData {
+	rut.mu.RLock()
+	defer rut.mu.RUnlock()
+	if data, ok := rut.server[getTrackingKeyForServer(backendName, serverName)].CommandsStatus[command]; ok {
+		return data
+	}
+	return StatusData{Status: StatusUnknown}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/haproxytech/kubernetes-ingress/pkg/controller/constants"
 	"github.com/haproxytech/kubernetes-ingress/pkg/metrics"
+	rutracker "github.com/haproxytech/kubernetes-ingress/pkg/runtime-update-tracker"
 	"github.com/haproxytech/kubernetes-ingress/pkg/store"
 	"github.com/haproxytech/kubernetes-ingress/pkg/utils"
 )
@@ -33,14 +34,19 @@ func (c *clientNative) ExecuteRaw(command string) (result string, err error) {
 	return result, err
 }
 
-func (c *clientNative) SetServerAddrAndState(servers []RuntimeServerData) error {
-	runtime, err := c.nativeAPI.Runtime()
-	if err != nil {
-		return err
-	}
+func (c *clientNative) SetServerAddrAndState(servers []RuntimeServerData) (err error) {
 	if len(servers) == 0 {
 		return nil
 	}
+	defer func() {
+		data := rutracker.StatusData{Status: rutracker.StatusSuccess}
+		if err != nil {
+			data = rutracker.StatusData{Status: rutracker.StatusFailure, Error: err}
+		}
+		for _, server := range servers {
+			rutracker.GetRuntimeUpdateTracker().TrackCommandForServer(server.BackendName, server.ServerName, rutracker.TypeUpdate, data)
+		}
+	}()
 	backendNameSize := len(servers[0].BackendName)
 	oneServerCommandSize := 75 + 2*backendNameSize
 	size := oneServerCommandSize * len(servers)
@@ -53,6 +59,12 @@ func (c *clientNative) SetServerAddrAndState(servers []RuntimeServerData) error 
 	var cmdBuilder strings.Builder
 	cmdBuilder.Grow(oneServerCommandSize)
 	for _, server := range servers {
+		if _, targetErr := runtimeServerTarget(server.BackendName, server.ServerName); targetErr != nil {
+			return targetErr
+		}
+		if strings.ContainsAny(server.IP, ";\r\n \t") || (server.State != "ready" && server.State != "maint" && server.State != "drain") {
+			return errors.New("invalid runtime server address or state")
+		}
 		// if new commands are added recalculate oneServerCommandSize
 		cmdBuilder.WriteString("set server ")
 		cmdBuilder.WriteString(server.BackendName)
@@ -76,8 +88,8 @@ func (c *clientNative) SetServerAddrAndState(servers []RuntimeServerData) error 
 		cmdBuilder.WriteString(";")
 		// if new commands are added recalculate oneServerCommandSize
 
-		if sb.Len()+cmdBuilder.Len() >= BufferSize {
-			err = c.runRaw(runtime, sb, server.BackendName)
+		if sb.Len()+cmdBuilder.Len()+len(runtimeCompletionCommand) >= BufferSize {
+			err = c.runRaw(sb, server.BackendName)
 			if err != nil {
 				return err
 			}
@@ -89,7 +101,7 @@ func (c *clientNative) SetServerAddrAndState(servers []RuntimeServerData) error 
 		cmdBuilder.Grow(oneServerCommandSize)
 	}
 	if sb.Len() > 0 {
-		err = c.runRaw(runtime, sb, servers[0].BackendName)
+		err = c.runRaw(sb, servers[0].BackendName)
 		if err != nil {
 			return err
 		}
@@ -97,26 +109,13 @@ func (c *clientNative) SetServerAddrAndState(servers []RuntimeServerData) error 
 	return nil
 }
 
-func (c *clientNative) runRaw(runtime runtime.Runtime, sb strings.Builder, backendName string) error {
-	logger := utils.GetLogger()
-	pmm := metrics.New()
-	result, err := runtime.ExecuteRaw(sb.String())
+func (c *clientNative) runRaw(sb strings.Builder, backendName string) error {
+	_, err := c.executeServerCommand(sb.String())
+	metrics.New().UpdateRuntimeMetrics(metrics.ObjectServer, err)
 	if err != nil {
-		pmm.UpdateRuntimeMetrics(metrics.ObjectServer, err)
-		return err
+		utils.GetLogger().Errorf("[RUNTIME] [BACKEND] [SOCKET] backend %s: %v", backendName, err)
 	}
-	if len(result) > 5 {
-		switch result[0:4] {
-		case "[3]:", "[2]:", "[1]:", "[0]:":
-			logger.Errorf("[RUNTIME] [BACKEND] [SOCKET] backend %s', server slots adjustment ?", backendName)
-			logger.Tracef("[RUNTIME] [BACKEND] [SOCKET] backend %s: Error: '%s', server slots adjustment ?", backendName, result)
-			err := errors.New("runtime update failed for " + backendName)
-			pmm.UpdateRuntimeMetrics(metrics.ObjectServer, err)
-			return err
-		}
-	}
-	pmm.UpdateRuntimeMetrics(metrics.ObjectServer, nil)
-	return nil
+	return err
 }
 
 // SyncBackendSrvs syncs states and addresses of a backend servers with corresponding endpoints.
@@ -152,39 +151,25 @@ func (c *clientNative) SyncBackendSrvs(backend *store.RuntimeBackend) error {
 		return errNew
 	}
 
-	// Dynamically updates HAProxy backend servers  with HAProxySrvs content
-	// Updates the addresses and put them in MAINT or READY
+	// Only wanted servers belong to the READY/address batch. Removed servers
+	// enter maintenance through the same verified remover used by quiet retries.
 	runtimeServerData := make([]RuntimeServerData, 0, len(haproxySrvs))
-	retiringServerData := make([]RuntimeServerData, 0)
 	for _, srv := range haproxySrvs {
-		if !srv.Modified || srv.Deleted {
+		if !srv.Modified || srv.Deleted || srv.Address == "" {
 			continue
 		}
-		if srv.Address == "" {
-			logger.Debugf("[RUNTIME] [BACKEND] [SERVER] [SOCKET] backend %s: server '%s' changed status to %v", backend.Name, srv.Name, "maint")
-			retiringServerData = append(retiringServerData, RuntimeServerData{
-				BackendName: backend.Name,
-				ServerName:  srv.Name,
-				State:       "maint",
-			})
-		} else {
-			logger.Debugf("[RUNTIME] [BACKEND] [SERVER] [SOCKET] backend %s: server '%s': addr '%s' changed status to %v", backend.Name, srv.Name, srv.Address, "ready")
-			runtimeServerData = append(runtimeServerData, RuntimeServerData{
-				BackendName: backend.Name,
-				ServerName:  srv.Name,
-				IP:          srv.Address,
-				Port:        int(srv.Port),
-				State:       "ready",
-			})
-		}
+		logger.Debugf("[RUNTIME] [BACKEND] [SERVER] [SOCKET] backend %s: server '%s': addr '%s' changed status to %v", backend.Name, srv.Name, srv.Address, "ready")
+		runtimeServerData = append(runtimeServerData, RuntimeServerData{
+			BackendName: backend.Name,
+			ServerName:  srv.Name,
+			IP:          srv.Address,
+			Port:        int(srv.Port),
+			State:       "ready",
+		})
 	}
+	// The READY batch is sent before the remover retires the last working
+	// server, so returning endpoints are activated first.
 	err := c.SetServerAddrAndState(runtimeServerData)
-	if err != nil {
-		backend.DynUpdateFailed = true
-		return err
-	}
-	// Activate returning endpoints before retiring the last working server.
-	err = c.SetServerAddrAndState(retiringServerData)
 	if err != nil {
 		backend.DynUpdateFailed = true
 		return err
@@ -196,29 +181,6 @@ func (c *clientNative) SyncBackendSrvs(backend *store.RuntimeBackend) error {
 		return err
 	}
 
-	return nil
-}
-
-// DeleteMaintServers will delete the servers in MAINT in backend.HAProxySrvs through the runtime
-// It might fail, it's normal
-//
-//	Delete a removable server attached to the backend <backend>. A removable
-//
-// server is the server which satisfies all of these conditions :
-// - not referenced by other configuration elements
-// - must already be in maintenance (see "disable server")
-// - must not have any active or idle connections
-// If any of these conditions is not met, the command will fail.
-// The runtime commands status are stored in the RuntimeUpdateTracker
-func (c *clientNative) DeleteMaintServers(backend *store.RuntimeBackend) error {
-	for _, server := range backend.HAProxySrvs {
-		if server.Address == "" {
-			err := c.BackendServerRuntimeDelete(backend.Name, server.Name)
-			if err == nil {
-				server.Deleted = true
-			}
-		}
-	}
 	return nil
 }
 

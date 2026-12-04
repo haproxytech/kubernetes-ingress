@@ -84,16 +84,6 @@ func (c *clientNative) BackendCustomAnnotationsSet(backendName string, value []s
 	return nil
 }
 
-func (c *clientNative) BackendServerDeleteAll(backendName string) error {
-	backend, exists := c.backends[backendName]
-	if !exists {
-		return fmt.Errorf("can't delete servers from unexisting backend %s", backendName)
-	}
-	backend.Servers = nil
-	c.backends[backendName] = backend
-	return nil
-}
-
 func (c *clientNative) BackendRuleDeleteAll(backend string) {
 	logger := utils.GetLogger()
 	configuration, err := c.nativeAPI.Configuration()
