@@ -43,6 +43,21 @@ func buildAddServerSpec(server models.Server, backend *models.Backend, sectionDe
 		merged.HealthCheckAddress == "" {
 		merged.CheckSsl = "enabled"
 	}
+	// Static servers send their PROXY header on checks against themselves; dynamic ones need it explicit.
+	if (merged.SendProxy == "enabled" || merged.SendProxyV2 == "enabled" ||
+		merged.SendProxyV2Ssl == "enabled" || merged.SendProxyV2SslCn == "enabled") &&
+		merged.HealthCheckPort == nil && merged.HealthCheckAddress == "" {
+		merged.CheckSendProxy = "enabled"
+	}
+	// HAProxy rejects these no-* keywords on `add server`; dynamic servers start with them off anyway.
+	for _, opt := range []*string{
+		&merged.AgentCheck, &merged.Check, &merged.CheckReusePool, &merged.CheckSendProxy,
+		&merged.CheckSsl, &merged.SendProxyV2Ssl, &merged.SendProxyV2SslCn, &merged.Ssl,
+	} {
+		if *opt == "disabled" {
+			*opt = ""
+		}
+	}
 
 	var args strings.Builder
 	args.WriteString(server.Address)

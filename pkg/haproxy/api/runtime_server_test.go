@@ -117,3 +117,72 @@ func TestBuildAddServerSpecDisabledServer(t *testing.T) {
 	require.Contains(t, spec.Args, " disabled")
 	require.False(t, spec.EnableHealth)
 }
+
+func TestBuildAddServerSpecChecksSendProxyHeader(t *testing.T) {
+	// send-proxy-protocol annotation: static servers send the header on checks too.
+	backend := &models.Backend{
+		BackendBase: models.BackendBase{
+			Name:          "be",
+			DefaultServer: &models.DefaultServer{ServerParams: models.ServerParams{Check: "enabled", SendProxyV2: "enabled"}},
+		},
+	}
+
+	spec, err := buildAddServerSpec(addServerFixture(), backend, nil)
+
+	require.NoError(t, err)
+	require.Contains(t, spec.Args, " send-proxy-v2")
+	require.Contains(t, spec.Args, " check-send-proxy")
+}
+
+func TestBuildAddServerSpecKeepsCheckOnSeparatePortWithoutProxyHeader(t *testing.T) {
+	backend := &models.Backend{
+		BackendBase: models.BackendBase{
+			Name: "be",
+			DefaultServer: &models.DefaultServer{ServerParams: models.ServerParams{
+				Check: "enabled", SendProxy: "enabled", HealthCheckPort: utils.PtrInt64(8081),
+			}},
+		},
+	}
+
+	spec, err := buildAddServerSpec(addServerFixture(), backend, nil)
+
+	require.NoError(t, err)
+	require.NotContains(t, spec.Args, "check-send-proxy")
+}
+
+func TestBuildAddServerSpecDropsNoKeywordsRejectedAtRuntime(t *testing.T) {
+	backend := &models.Backend{
+		BackendBase: models.BackendBase{
+			Name: "be",
+			DefaultServer: &models.DefaultServer{ServerParams: models.ServerParams{
+				AgentCheck: "disabled", Check: "disabled", CheckReusePool: "disabled", CheckSendProxy: "disabled",
+				CheckSsl: "disabled", SendProxyV2Ssl: "disabled", SendProxyV2SslCn: "disabled", Ssl: "disabled",
+				// Accepted at runtime, so kept.
+				SslReuse: "disabled",
+			}},
+		},
+	}
+
+	spec, err := buildAddServerSpec(addServerFixture(), backend, nil)
+
+	require.NoError(t, err)
+	require.Equal(t, "10.0.0.1:8080 no-ssl-reuse", spec.Args)
+}
+
+func TestBuildAddServerSpecKeepsExplicitNoCheckSSLInClear(t *testing.T) {
+	// The check-ssl rule must see no-check-ssl before it is dropped.
+	backend := &models.Backend{
+		BackendBase: models.BackendBase{
+			Name: "be",
+			DefaultServer: &models.DefaultServer{ServerParams: models.ServerParams{
+				Check: "enabled", Ssl: "enabled", CheckSsl: "disabled", Verify: "none",
+			}},
+		},
+	}
+
+	spec, err := buildAddServerSpec(addServerFixture(), backend, nil)
+
+	require.NoError(t, err)
+	require.Contains(t, spec.Args, " ssl")
+	require.NotContains(t, spec.Args, "check-ssl")
+}
