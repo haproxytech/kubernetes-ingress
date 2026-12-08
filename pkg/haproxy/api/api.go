@@ -431,20 +431,21 @@ func (c *clientNative) APIFinalCommitTransaction() error {
 		logger.Error(err)
 	}
 
+	// Committing after a generation error would write a configuration missing that part.
+	// The uncommitted transaction is dropped by APIDisposeTransaction.
+	if errGen := errs.Result(); errGen != nil {
+		return errGen
+	}
+
 	hash, err := c.computeConfigurationHash(configuration)
 	if err != nil {
 		return err
 	}
 
 	if c.configurationHashAtTransactionStart == hash {
-		if errDel := configuration.DeleteTransaction(c.activeTransaction); errDel != nil {
-			errs.Add(errDel)
-		}
-		return errs.Result()
+		return configuration.DeleteTransaction(c.activeTransaction)
 	}
 	_, err = configuration.CommitTransaction(c.activeTransaction)
-
-	logger.Error(errs.Result())
 	return err
 }
 
