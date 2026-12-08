@@ -2,6 +2,7 @@ package handler
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -112,7 +113,9 @@ func (handler PrometheusEndpoint) Update(k store.K8s, h haproxy.HAProxy, a annot
 		prometheusMu.Lock()
 		prometheusUsers = make(map[string]prometheusAuthUser)
 		for user, password := range secret.Data {
-			salt, ok := cryptSalt(string(password))
+			// `echo $hash | base64` leaves a newline crypt would never reproduce.
+			hash := strings.TrimSpace(string(password))
+			salt, ok := cryptSalt(hash)
 			if !ok {
 				// Skipping the user leaves the endpoint closed for them, which is the only
 				// safe outcome: a value that is not a SHA-256 crypt hash can never match
@@ -122,8 +125,12 @@ func (handler PrometheusEndpoint) Update(k store.K8s, h haproxy.HAProxy, a annot
 					user, annSecret, sha256CryptPrefix))
 				continue
 			}
+			if err := checkCryptRounds(salt); err != nil {
+				errs.Add(fmt.Errorf("prometheus user '%s' in secret '%s': %w, user skipped", user, annSecret, err))
+				continue
+			}
 			prometheusUsers[user] = prometheusAuthUser{
-				Password: string(password),
+				Password: hash,
 				Salt:     salt,
 			}
 			logger.Debugf("Adding prometheus user '%s' from secret '%s'", user, annSecret)
@@ -156,4 +163,24 @@ func cryptSalt(password string) (salt string, ok bool) {
 		return "", false
 	}
 	return password[:strings.LastIndex(password, "$")], true
+}
+
+// maxCryptRounds bounds the hashing work every /metrics request costs.
+const maxCryptRounds = 100000
+
+// checkCryptRounds refuses a rounds= value that is unreadable or above maxCryptRounds.
+func checkCryptRounds(salt string) error {
+	rest, found := strings.CutPrefix(salt, sha256CryptPrefix+"rounds=")
+	if !found {
+		return nil
+	}
+	value, _, _ := strings.Cut(rest, "$")
+	rounds, err := strconv.Atoi(value)
+	if err != nil {
+		return fmt.Errorf("invalid rounds value '%s'", value)
+	}
+	if rounds > maxCryptRounds {
+		return fmt.Errorf("rounds=%d is above the limit of %d", rounds, maxCryptRounds)
+	}
+	return nil
 }
