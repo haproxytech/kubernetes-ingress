@@ -180,14 +180,16 @@ func (k *K8s) EventEndpoints(ns *Namespace, data *Endpoints, syncHAproxySrvs fun
 			logger.Tracef("service %s : port name %s, backend %+v", data.Service, portName, backendName)
 		}
 	}
-	if len(endpoints) == 0 {
-		for _, runtimeBackend := range ns.HAProxyRuntime[data.Service] {
-			runtimeBackend.Endpoints = RuntimeEndpoints{}
-			for _, haproxySrv := range runtimeBackend.HAProxySrvs {
-				haproxySrv.Address = ""
-				haproxySrv.Port = 1
-				haproxySrv.Modified = true
-			}
+	// A port no slice exposes anymore is synced with no endpoints, so its servers are retired
+	// instead of keeping the last destinations it had.
+	for portName := range ns.HAProxyRuntime[data.Service] {
+		if _, ok := endpoints[portName]; !ok {
+			endpoints[portName] = RuntimeEndpoints{}
+		}
+	}
+	for portName := range ns.HAProxyRuntimeStandalone[data.Service] {
+		if _, ok := endpoints[portName]; !ok {
+			endpoints[portName] = RuntimeEndpoints{}
 		}
 	}
 	for portName, portEndpoints := range endpoints {
