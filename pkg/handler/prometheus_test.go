@@ -208,3 +208,44 @@ func TestCryptSalt(t *testing.T) {
 		})
 	}
 }
+
+// A secret built with `echo $hash | base64` carries a trailing newline.
+func TestPrometheusTrailingNewlineIsIgnored(t *testing.T) {
+	hash := sha256Hash(t, promPassword, "$5$abcdefgh")
+
+	err := updatePrometheus(t, map[string][]byte{"admin": []byte(hash + "\n")})
+	require.NoError(t, err)
+
+	stored, ok := storedUser(t, "admin", nil)
+	require.True(t, ok)
+	require.Equal(t, hash, stored.Password)
+	computed, err := crypt.SHA256.New().Generate([]byte(promPassword), []byte(stored.Salt))
+	require.NoError(t, err)
+	require.Equal(t, stored.Password, computed, "the right password must authenticate")
+}
+
+// Each request hashes with the stored rounds, so a high value costs CPU per probe.
+func TestPrometheusRoundsLimit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		password string
+		ok       bool
+	}{
+		"default rounds":  {"$5$abcdefgh$0123456789", true},
+		"at the limit":    {"$5$rounds=100000$abcdefgh$0123456789", true},
+		"above the limit": {"$5$rounds=100001$abcdefgh$0123456789", false},
+		"far above":       {"$5$rounds=999999999$abcdefgh$0123456789", false},
+		"not a number":    {"$5$rounds=abc$abcdefgh$0123456789", false},
+		"overflow":        {"$5$rounds=99999999999999999999$abcdefgh$0123456789", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := updatePrometheus(t, map[string][]byte{"admin": []byte(tc.password)})
+			_, registered := storedUser(t, "admin", nil)
+			require.Equal(t, tc.ok, registered)
+			if tc.ok {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "rounds")
+			}
+		})
+	}
+}
