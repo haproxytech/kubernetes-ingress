@@ -286,6 +286,9 @@ cors-respond-to-options: "true"
 #### Access Control
 
 - Access control is disabled by default
+- Access control is evaluated on the request path, which has many equivalent spellings: used as the only
+  protection of a resource, it is a filter, not an access control. The limitation, the aliases it leaves open
+  and the workarounds are documented in `documentation/path-scoped-security.md`.
 - Access control can be set for all traffic (annotation on configmap) or for a set of hosts (annotation on ingress)
 - An invalid non-empty access-control list denies the affected route. An invalid main ConfigMap list denies access globally.
 - Pattern references require a key in the ConfigMap configured by `--configmap-patternfiles`.
@@ -330,6 +333,10 @@ Example:
 deny-list: "192.168.1.0/24, 192.168.2.100"
 ```
 
+Related documentation:
+
+- [path-scoped-security.md](./path-scoped-security.md)
+
 ##### `whitelist`
 
   **Deprecated**, use `allow-list` instead.
@@ -369,11 +376,19 @@ Example:
 allow-list: "192.168.1.0/24, 192.168.2.100"
 ```
 
+Related documentation:
+
+- [path-scoped-security.md](./path-scoped-security.md)
+
 <p align='right'><a href='#available-annotations'>:arrow_up_small: back to top</a></p>
 
 ***
 
 #### Authentication
+
+- Authentication is evaluated on the request path, which has many equivalent spellings: used as the only
+  protection of a resource, it is a filter, not an access control. The limitation, the aliases it leaves open
+  and the workarounds are documented in `documentation/path-scoped-security.md`.
 
 ##### `auth-type`
 
@@ -391,6 +406,10 @@ Example:
 auth-type: basic-auth
 auth-secret: default/haproxy-credentials
 ```
+
+Related documentation:
+
+- [path-scoped-security.md](./path-scoped-security.md)
 
 ##### `auth-secret`
 
