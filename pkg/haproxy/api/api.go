@@ -548,7 +548,7 @@ func (c *clientNative) processHTTPRequestRules(backendName string, httpRequestsR
 func (c *clientNative) processHTTPResponseRules(backendName string, httpResponsesRules models.HTTPResponseRules, configuration configuration.Configuration) utils.Errors {
 	var errs utils.Errors
 	// we (re)create all http response rules
-	errs.Add(configuration.ReplaceHTTPResponseRules("backend", backendName, httpResponsesRules, c.activeTransaction, 0))
+	errs.Add(configuration.ReplaceHTTPResponseRules("backend", backendName, quoteReturnPayload(httpResponsesRules), c.activeTransaction, 0))
 	return errs
 }
 

@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/haproxytech/client-native/v6/models"
 )
@@ -71,6 +72,38 @@ func (c *clientNative) HTTPResponseRuleDeleteAll(parentType string, parentName s
 		}
 	}
 	return nil
+}
+
+// quoteReturnPayload quotes "return ... string" bodies before they reach
+// client-native, which writes them verbatim. Without quoting HAProxy strips the
+// quotes it interprets as its own, so a JSON body loses its double quotes.
+// Values that already carry their own quoting, or a backslash whose handling
+// depends on the chosen quote style, are left untouched.
+func quoteReturnPayload(rules models.HTTPResponseRules) models.HTTPResponseRules {
+	quoted := make(models.HTTPResponseRules, len(rules))
+	for i, rule := range rules {
+		if rule == nil || rule.ReturnContent == "" ||
+			(rule.ReturnContentFormat != "string" && rule.ReturnContentFormat != "lf-string") ||
+			strings.Contains(rule.ReturnContent, `\`) || isQuoted(rule.ReturnContent) {
+			quoted[i] = rule
+			continue
+		}
+		copied := *rule
+		if strings.Contains(copied.ReturnContent, "'") {
+			// Strong quotes cannot hold a single quote: weak quotes escape it
+			// away with the double quotes and dollars they still interpret.
+			copied.ReturnContent = `"` + strings.NewReplacer(`"`, `\"`, `$`, `\$`).Replace(copied.ReturnContent) + `"`
+		} else {
+			copied.ReturnContent = "'" + copied.ReturnContent + "'"
+		}
+		quoted[i] = &copied
+	}
+	return quoted
+}
+
+func isQuoted(s string) bool {
+	return (strings.HasPrefix(s, "'") && strings.HasSuffix(s, "'")) ||
+		(strings.HasPrefix(s, `"`) && strings.HasSuffix(s, `"`))
 }
 
 func (c *clientNative) HTTPResponseRuleCreate(id int64, parentType string, parentName string, data *models.HTTPResponseRule) error {
