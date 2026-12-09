@@ -21,6 +21,14 @@ var onceKeys sync.Map
 // Once runs fn only the first time a key is seen, per app run.
 // Concurrent duplicate calls are dropped; exactly one fn runs per key.
 func Once(key string, fn func()) {
+	OnceKey(key, fn)
+}
+
+// OnceKey is Once with an arbitrary comparable key.
+// Callers that would build the string key by concatenating parts, and would then
+// allocate on every call, pass a struct instead: the hot path stays allocation
+// free while the key keeps holding everything that makes the decision unique.
+func OnceKey(key any, fn func()) {
 	if _, loaded := onceKeys.LoadOrStore(key, struct{}{}); !loaded {
 		fn()
 	}
