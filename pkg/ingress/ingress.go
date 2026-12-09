@@ -258,6 +258,10 @@ func HandleCfgMapAnnotations(k store.K8s, h haproxy.HAProxy, a annotations.Annot
 		}
 	}
 	declareRules(result, h, false)
+	// Annotations set on the ConfigMap apply to every route of every host, so the
+	// path-scoped ones expose the same limitation as on a single ingress, only more
+	// broadly: warn once, naming the ConfigMap.
+	warnConfigMapPathScopedSecurity(k.ConfigMaps.Main)
 }
 
 // ruleIDs returns the ids of the rules of list, in order and without duplicates: the same
@@ -355,6 +359,7 @@ func (i *Ingress) Update(k store.K8s, h haproxy.HAProxy, a annotations.Annotatio
 	// order in a frontend, which stays the order the ingresses are walked in.
 	if routed {
 		declareRules(frontendRules, h, true)
+		i.warnPathScopedSecurity()
 	} else if len(frontendRules) > 0 {
 		logger.Debugf("Ingress '%s/%s': no route was created, so its %d frontend rule(s) are not declared",
 			i.resource.Namespace, i.resource.Name, len(frontendRules))
