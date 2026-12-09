@@ -585,10 +585,18 @@ groups:
   access-control:
     header: |-
       - Access control is disabled by default
+      - Access control is evaluated on the request path, which has many equivalent spellings: used as the only
+        protection of a resource, it is a filter, not an access control. The limitation, the aliases it leaves open
+        and the workarounds are documented in `documentation/path-scoped-security.md`.
       - Access control can be set for all traffic (annotation on configmap) or for a set of hosts (annotation on ingress)
       - An invalid non-empty access-control list denies the affected route. An invalid main ConfigMap list denies access globally.
       - Pattern references require a key in the ConfigMap configured by `--configmap-patternfiles`.
       - Each non-empty, non-comment pattern line must contain a valid IP address or CIDR.
+  authentication:
+    header: |-
+      - Authentication is evaluated on the request path, which has many equivalent spellings: used as the only
+        protection of a resource, it is a filter, not an access control. The limitation, the aliases it leaves open
+        and the workarounds are documented in `documentation/path-scoped-security.md`.
   config-snippet:
     header: |-
       - Insert raw HAProxy configuration in specific HAProxy config sections.
@@ -646,6 +654,8 @@ annotations:
     example:
       - "auth-type: basic-auth"
       - "auth-secret: default/haproxy-credentials"
+    related_docs:
+      - ./path-scoped-security.md
   - title: auth-secret
     type: string
     group: authentication
@@ -740,6 +750,8 @@ annotations:
       - ingress
     version_min: "1.11"
     example: [ 'deny-list: "192.168.1.0/24, 192.168.2.100"' ]
+    related_docs:
+      - ./path-scoped-security.md
   - title: abortonclose
     type: bool
     group: backend-checks
@@ -2393,6 +2405,8 @@ annotations:
       - ingress
     version_min: "1.11"
     example: ['allow-list: "192.168.1.0/24, 192.168.2.100"']
+    related_docs:
+      - ./path-scoped-security.md
   - title: tls-alpn
     type: string
     group: https
