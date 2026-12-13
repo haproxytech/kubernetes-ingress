@@ -235,3 +235,14 @@ func TestAuthSecretWithoutNamespace(t *testing.T) {
 	assert.Len(t, *list, 1)
 	assert.Empty(t, reqAuth.authRule.Credentials)
 }
+
+func TestAuthGroupDoesNotCollide(t *testing.T) {
+	group := func(ns, name string) string {
+		var list rules.List
+		ingress := &store.Ingress{IngressCore: store.IngressCore{Namespace: ns, Name: name}}
+		reqAuth := NewReqAuth(&list, ingress)
+		require.NoError(t, reqAuth.NewAnnotation("auth-type").Process(store.K8s{}, map[string]string{"auth-type": "basic-auth"}))
+		return reqAuth.authRule.AuthGroup
+	}
+	assert.NotEqual(t, group("team", "prod-web"), group("team-prod", "web"))
+}
