@@ -32,15 +32,16 @@ func (c *HAProxyController) SyncData() {
 		change := false
 		switch job.SyncType {
 		case k8ssync.COMMAND:
+			previousAuxTime := c.auxCfgModTime
 			c.auxCfgManager()
+			// A reload left pending by a failed sync must respect the quiet
+			// retry backoff. Fresh resource and auxiliary file changes do not.
 			switch {
-			case hadChanges || instance.NeedReload():
+			case hadChanges || previousAuxTime != c.auxCfgModTime || (!c.syncFailed && instance.NeedReload()):
 				c.updateHAProxy()
 				hadChanges = false
-			case c.store.HasPendingServerWork():
-				// No change and no reload: pending server work converges
-				// without re-rendering the configuration.
-				c.retryPendingServerWork()
+			case c.syncFailed || c.store.HasPendingServerWork():
+				c.retryPendingWork()
 			}
 			if job.EventProcessed != nil {
 				close(job.EventProcessed)
