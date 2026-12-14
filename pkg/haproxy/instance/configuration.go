@@ -22,6 +22,11 @@ func NeedReload() bool {
 	return DefaultConfigurationManager.NeedReload()
 }
 
+// ConsumeReload takes the current request without clearing one made during the reload.
+func ConsumeReload() bool {
+	return DefaultConfigurationManager.reload.Swap(false)
+}
+
 func Reset() {
 	DefaultConfigurationManager.Reset()
 }
