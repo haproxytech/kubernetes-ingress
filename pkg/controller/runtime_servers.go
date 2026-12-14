@@ -27,14 +27,14 @@ func (c *HAProxyController) reconcilePendingServers() {
 	})
 }
 
-// retryPendingServerWork converges leftover server work on a quiet COMMAND.
+// retryPendingWork retries a failed sync or pending deletions on a quiet COMMAND.
 // When the last sync completed, the configuration file already matches the
 // store and pending work can only be a runtime deletion: retry it through the
 // socket alone, without re-rendering. When the last sync failed the file may
 // still hold servers the store dropped, so only a full sync can repair it,
 // spaced out by a backoff so a persistently failing reload is not retried
 // every sync period.
-func (c *HAProxyController) retryPendingServerWork() {
+func (c *HAProxyController) retryPendingWork() {
 	if c.syncFailed {
 		if time.Now().Before(c.serverWorkRetryDue) {
 			return
