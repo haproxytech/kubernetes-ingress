@@ -36,13 +36,13 @@ func (c *HAProxyController) reconcilePendingServers() {
 // every sync period.
 func (c *HAProxyController) retryPendingWork() {
 	if c.syncFailed {
-		if time.Now().Before(c.serverWorkRetryDue) {
+		if time.Now().Before(c.syncRetryDue) {
 			return
 		}
 		c.updateHAProxy()
 		if c.syncFailed {
-			c.serverWorkFailures++
-			c.serverWorkRetryDue = time.Now().Add(quietRetryBackoff(c.osArgs.SyncPeriod, c.serverWorkFailures))
+			c.syncFailures++
+			c.syncRetryDue = time.Now().Add(quietRetryBackoff(c.osArgs.SyncPeriod, c.syncFailures))
 		}
 		return
 	}

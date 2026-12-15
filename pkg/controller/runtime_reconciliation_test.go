@@ -292,7 +292,7 @@ func TestPersistentReloadFailureBacksOffQuietRetries(t *testing.T) {
 	require.Equal(t, 2, f.process.reloads, "the first quiet retry runs immediately")
 	f.jobs(commandEvent())
 	require.Equal(t, 2, f.process.reloads, "a persistently failing reload must back off")
-	f.c.serverWorkRetryDue = time.Time{}
+	f.c.syncRetryDue = time.Time{}
 	f.process.failure = nil
 	f.jobs(commandEvent())
 	require.Equal(t, 3, f.process.reloads)
