@@ -1018,6 +1018,8 @@ ssl-redirect-code: "301"
 ##### `ssl-redirect-port`
 
   Sets the HTTPS port to redirect to when HTTP to HTTPS traffic redirection is enabled  when `ssl-redirect` is true.
+  With port `443`, the redirect URL carries no port, since `443` is the default port of HTTPS.
+  A port in the `Host` header of the request is never copied to the redirect URL.
 
   Available on:  `configmap`  `ingress`
 
