@@ -82,7 +82,7 @@ func TestSyncDataBacksOffFailedConfiguration(t *testing.T) {
 		sendRecoveryEvent(t, c, commandEvent())
 		require.Contains(t, probe.applied, "maxconn 3456")
 		require.False(t, c.syncFailed)
-		require.True(t, c.serverWorkRetryDue.IsZero())
+		require.True(t, c.syncRetryDue.IsZero())
 	})
 	t.Run("auxiliary file", func(t *testing.T) {
 		c, probe := failedReloadInBackoff(t)
@@ -121,6 +121,27 @@ func TestSyncDataFailedReloadKeepsPendingState(t *testing.T) {
 	require.True(t, c.store.UpdateAllIngresses, "reload failure must not run successful store cleanup")
 	require.Zero(t, probe.snapshots, "reload failure must not replace the last successful backend snapshot")
 	require.True(t, instance.NeedReload(), "committed config still needs to reach the process")
+}
+
+func TestSyncDataFailedCommitDropsItsOwnReloadRequest(t *testing.T) {
+	c, probe := newRecoveryController(t)
+	probe.failAt = "commit"
+	sendRecoveryConfig(t, c, map[string]string{"maxconn": "2345", "timeout-connect": "5s"})
+	sendRecoveryEvent(t, c, commandEvent())
+	sendRecoveryConfig(t, c, map[string]string{"maxconn": "1234", "timeout-connect": "5s"})
+	sendRecoveryEvent(t, c, commandEvent())
+	require.False(t, c.syncFailed)
+	require.Zero(t, probe.reloads, "a reverted change leaves nothing to reload")
+}
+
+func TestSyncDataFailedCommitKeepsEarlierReloadRequest(t *testing.T) {
+	c, probe := newRecoveryController(t)
+	probe.failAt = "commit"
+	require.NoError(t, os.WriteFile(c.haproxy.AuxCFGFile, []byte("# updated\n"), 0o600))
+	sendRecoveryEvent(t, c, commandEvent())
+	require.Zero(t, probe.reloads)
+	sendRecoveryEvent(t, c, commandEvent())
+	require.Equal(t, 1, probe.reloads, "the auxiliary file change is not detected a second time")
 }
 
 func TestSyncDataKeepsReloadRequestedDuringReload(t *testing.T) {

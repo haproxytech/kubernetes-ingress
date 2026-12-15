@@ -72,8 +72,8 @@ type HAProxyController struct {
 	// A failed sync needs a full retry even without pending server deletions.
 	syncFailed bool
 	// Only consecutive failures on quiet COMMANDs count towards backoff.
-	serverWorkFailures int
-	serverWorkRetryDue time.Time
+	syncFailures int
+	syncRetryDue time.Time
 }
 
 // Wrapping a Native-Client transaction and commit it.
@@ -140,6 +140,8 @@ func (c *HAProxyController) syncConfiguration() (retry bool) {
 	logger.Trace("HAProxy config sync started")
 	c.prometheusMetricsManager.UnsetUnableSyncGauge()
 
+	// Requests made before this sync, like an auxiliary file change, are not made again.
+	reloadPending := instance.NeedReload()
 	err = c.haproxy.APIStartTransaction()
 	if err != nil {
 		c.prometheusMetricsManager.SetUnableSyncGauge()
@@ -199,6 +201,10 @@ func (c *HAProxyController) syncConfiguration() (retry bool) {
 		}
 		// If any error not from a custom resource then pop the previous state of backends
 		logger.Error(c.haproxy.PopPreviousBackends())
+		if !reloadPending {
+			// Nothing was written: the retry asks again if the change is still there.
+			instance.Reset()
+		}
 		c.syncFailed = true
 		return false
 	}
@@ -242,7 +248,7 @@ func (c *HAProxyController) syncConfiguration() (retry bool) {
 	// If transaction succeeds thenpush backends state for any future recover.
 	logger.Error(c.haproxy.PushPreviousBackends())
 	c.syncFailed = false
-	c.serverWorkFailures, c.serverWorkRetryDue = 0, time.Time{}
+	c.syncFailures, c.syncRetryDue = 0, time.Time{}
 	logger.Trace("HAProxy config sync ended")
 	return false
 }
