@@ -165,6 +165,11 @@ func (k *K8s) EventEndpoints(ns *Namespace, data *Endpoints, syncHAproxySrvs fun
 	}
 	logger.Tracef("Treating endpoints event %+v", *data)
 	ns.Endpoints[data.Service][data.SliceName] = data
+	// ExternalName servers are DNS targets, not pod endpoints. Keep orphan
+	// slices for a later type change, but do not apply them to DNS removals.
+	if service := ns.Services[data.Service]; service != nil && service.DNS != "" {
+		return false
+	}
 
 	endpoints := getEndpoints(ns.Endpoints[data.Service])
 	logger.Tracef("service %s : endpoints list %+v", data.Service, endpoints)
@@ -187,32 +192,43 @@ func (k *K8s) EventEndpoints(ns *Namespace, data *Endpoints, syncHAproxySrvs fun
 			logger.Tracef("service %s : port name %s, backend %+v", data.Service, portName, backendName)
 		}
 	}
-	if len(endpoints) == 0 {
-		for _, runtimeBackend := range ns.HAProxyRuntime[data.Service] {
-			runtimeBackend.Endpoints = RuntimeEndpoints{}
-			for _, haproxySrv := range runtimeBackend.HAProxySrvs {
-				haproxySrv.Address = ""
-				haproxySrv.Port = 1
-				haproxySrv.Modified = true
-			}
-		}
+	// Reconcile every port already known for the service, so a port no slice
+	// exposes anymore is synced with no endpoints and its servers are retired
+	// instead of keeping the last destinations it had.
+	ports := map[string]struct{}{}
+	for portName := range endpoints {
+		ports[portName] = struct{}{}
 	}
-	for portName, portEndpoints := range endpoints {
+	for portName := range ns.HAProxyRuntime[data.Service] {
+		ports[portName] = struct{}{}
+	}
+	for portName := range ns.HAProxyRuntimeStandalone[data.Service] {
+		ports[portName] = struct{}{}
+	}
+	for portName := range ports {
+		portEndpoints, hasEndpoints := endpoints[portName]
+		if !hasEndpoints {
+			portEndpoints = RuntimeEndpoints{}
+		}
 		// Make a copy of endpoints for potential standalone runtime backend
 		// as these endpoints are consumed/removed in the process
 		backendEndpoints := utils.CopyMap(portEndpoints)
-		newBackend := &RuntimeBackend{Endpoints: portEndpoints}
-		backend, ok := ns.HAProxyRuntime[data.Service][portName]
+		backend, hasBackend := ns.HAProxyRuntime[data.Service][portName]
 		// Make a copy of haproxy server list for potential standalone runtime backend
 		// as this servere list is modified in the process
 		var backendHAProxySrvs []*HAProxySrv
-		if ok {
-			backendHAProxySrvs = utils.CopySliceFunc(backend.HAProxySrvs, utils.CopyPointer)
-			newBackend.HAProxySrvs = backend.HAProxySrvs
-			newBackend.Name = backend.Name
-			logger.Warning(syncHAproxySrvs(newBackend))
+		if hasBackend || hasEndpoints {
+			newBackend := &RuntimeBackend{Endpoints: portEndpoints}
+			if hasBackend {
+				backendHAProxySrvs = utils.CopySliceFunc(backend.HAProxySrvs, utils.CopyPointer)
+				newBackend.HAProxySrvs = backend.HAProxySrvs
+				newBackend.Name = backend.Name
+				if syncHAproxySrvs != nil && newBackend.Name != "" {
+					logger.Warning(syncHAproxySrvs(newBackend))
+				}
+			}
+			ns.HAProxyRuntime[data.Service][portName] = newBackend
 		}
-		ns.HAProxyRuntime[data.Service][portName] = newBackend
 
 		// Reprocuce the same steps ar regular runtime backend for each standalone runtime backend
 		// referring to the same port and service
@@ -222,7 +238,9 @@ func (k *K8s) EventEndpoints(ns *Namespace, data *Endpoints, syncHAproxySrvs fun
 			// Make own copy of regular runtime backend portEndpoint servers list
 			standaloneNewBackend.HAProxySrvs = utils.CopySliceFunc(backendHAProxySrvs, utils.CopyPointer)
 			standaloneNewBackend.Name = standaloneRuntimeBackend.Name
-			logger.Warning(syncHAproxySrvs(standaloneNewBackend))
+			if syncHAproxySrvs != nil && standaloneNewBackend.Name != "" {
+				logger.Warning(syncHAproxySrvs(standaloneNewBackend))
+			}
 			ns.HAProxyRuntimeStandalone[data.Service][portName][standaloneBackendName] = standaloneNewBackend
 		}
 	}
