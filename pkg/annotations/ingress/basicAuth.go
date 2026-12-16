@@ -47,10 +47,8 @@ func (a ReqAuthAnn) Process(k store.K8s, annotations ...map[string]string) (err 
 		}
 		authGroup := "Global"
 		if a.parent.ingress != nil {
-			// Namespace and Ingress names may both contain "-", so joining them
-			// with "-" lets team/prod-web and team-prod/web share one userlist.
-			// "_" is not allowed in either name, which keeps the group unique.
-			authGroup = fmt.Sprintf("%s_%s", a.parent.ingress.Namespace, a.parent.ingress.Name)
+			// "_" cannot appear in a namespace or Ingress name, so the userlist name is unique.
+			authGroup = a.parent.ingress.Namespace + "_" + a.parent.ingress.Name
 		}
 		a.parent.authRule = &rules.ReqBasicAuth{
 			AuthGroup: authGroup,
