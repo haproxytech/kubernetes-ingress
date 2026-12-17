@@ -789,7 +789,7 @@ func (k k8s) convertToEndpoints(obj interface{}, status store.Status) (*store.En
 			}
 		}
 		return item, nil
-	case *corev1.Endpoints: //lint:ignore SA1019 EndpointSlice are future, but we still want to keep support
+	case *corev1.Endpoints:
 		item := &store.Endpoints{
 			Namespace: data.GetNamespace(),
 			Service:   data.GetName(),
