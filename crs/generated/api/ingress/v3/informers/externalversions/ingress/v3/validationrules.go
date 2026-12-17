@@ -115,7 +115,7 @@ func NewValidationRulesInformerWithOptions(client versioned.Interface, namespace
 // Always prefer using an informer factory to get a shared informer instead of getting an independent
 // one. This reduces memory footprint and number of connections to the server.
 func NewTypedValidationRulesInformerWithOptions(client versioned.Interface, namespace string, options internalinterfaces.InformerOptions) ValidationRulesIndexInformer {
-	gvr := schema.GroupVersionResource{Group: "ingress.v3.haproxy.org", Version: "v3", Resource: "validationruless"}
+	gvr := schema.GroupVersionResource{Group: "ingress.v3.haproxy.org", Version: "v3", Resource: "validationrules"}
 	identifier := options.InformerName.WithResource(gvr)
 	tweakListOptions := options.TweakListOptions
 	return cache.NewTypedSharedIndexInformer[*apiingressv3.ValidationRules](cache.NewSharedIndexInformerWithOptions(
