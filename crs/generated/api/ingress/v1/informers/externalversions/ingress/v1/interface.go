@@ -23,13 +23,13 @@ import (
 
 // Interface provides access to all the informers in this group version.
 type Interface interface {
-	// Backends returns a BackendInformer.
+	// Backends returns a TypedBackendInformer.
 	Backends() TypedBackendInformer
-	// Defaults returns a DefaultsInformer.
+	// Defaults returns a TypedDefaultsInformer.
 	Defaults() TypedDefaultsInformer
-	// Globals returns a GlobalInformer.
+	// Globals returns a TypedGlobalInformer.
 	Globals() TypedGlobalInformer
-	// TCPs returns a TCPInformer.
+	// TCPs returns a TypedTCPInformer.
 	TCPs() TypedTCPInformer
 }
 

@@ -39,6 +39,7 @@ type DefaultsInterface interface {
 	Create(ctx context.Context, defaults *ingressv1.Defaults, opts metav1.CreateOptions) (*ingressv1.Defaults, error)
 	Update(ctx context.Context, defaults *ingressv1.Defaults, opts metav1.UpdateOptions) (*ingressv1.Defaults, error)
 	Delete(ctx context.Context, name string, opts metav1.DeleteOptions) error
+	DeleteWithResult(ctx context.Context, name string, opts metav1.DeleteOptions) (metav1.APIResult, error)
 	DeleteCollection(ctx context.Context, opts metav1.DeleteOptions, listOpts metav1.ListOptions) error
 	Get(ctx context.Context, name string, opts metav1.GetOptions) (*ingressv1.Defaults, error)
 	List(ctx context.Context, opts metav1.ListOptions) (*ingressv1.DefaultsList, error)
