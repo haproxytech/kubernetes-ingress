@@ -39,6 +39,7 @@ type BackendInterface interface {
 	Create(ctx context.Context, backend *ingressv1.Backend, opts metav1.CreateOptions) (*ingressv1.Backend, error)
 	Update(ctx context.Context, backend *ingressv1.Backend, opts metav1.UpdateOptions) (*ingressv1.Backend, error)
 	Delete(ctx context.Context, name string, opts metav1.DeleteOptions) error
+	DeleteWithResult(ctx context.Context, name string, opts metav1.DeleteOptions) (metav1.APIResult, error)
 	DeleteCollection(ctx context.Context, opts metav1.DeleteOptions, listOpts metav1.ListOptions) error
 	Get(ctx context.Context, name string, opts metav1.GetOptions) (*ingressv1.Backend, error)
 	List(ctx context.Context, opts metav1.ListOptions) (*ingressv1.BackendList, error)

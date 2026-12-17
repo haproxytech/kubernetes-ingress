@@ -115,7 +115,7 @@ func NewDefaultsInformerWithOptions(client versioned.Interface, namespace string
 // Always prefer using an informer factory to get a shared informer instead of getting an independent
 // one. This reduces memory footprint and number of connections to the server.
 func NewTypedDefaultsInformerWithOptions(client versioned.Interface, namespace string, options internalinterfaces.InformerOptions) DefaultsIndexInformer {
-	gvr := schema.GroupVersionResource{Group: "ingress.v1.haproxy.org", Version: "v1", Resource: "defaultss"}
+	gvr := schema.GroupVersionResource{Group: "ingress.v1.haproxy.org", Version: "v1", Resource: "defaults"}
 	identifier := options.InformerName.WithResource(gvr)
 	tweakListOptions := options.TweakListOptions
 	return cache.NewTypedSharedIndexInformer[*apiingressv1.Defaults](cache.NewSharedIndexInformerWithOptions(
