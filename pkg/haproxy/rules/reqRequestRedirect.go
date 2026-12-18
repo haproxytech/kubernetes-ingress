@@ -28,7 +28,13 @@ func (r RequestRedirect) Create(client api.HAProxyClient, frontend *models.Front
 	}
 	var rule string
 	if r.SSLRedirect {
-		rule = fmt.Sprintf("https://%%[hdr(host),field(1,:)]:%d%%[capture.req.uri]", r.RedirectPort)
+		// 443 is implied by https: an explicit port makes a second URL for the same page.
+		port := ""
+		if r.RedirectPort != 443 {
+			port = fmt.Sprintf(":%d", r.RedirectPort)
+		}
+		// The client port is dropped: it names the HTTP listener, not the HTTPS one.
+		rule = fmt.Sprintf("https://%%[hdr(host),field(1,:)]%s%%[capture.req.uri]", port)
 	} else {
 		scheme := "http"
 		if r.SSLRequest {
