@@ -21,6 +21,16 @@ jobs:
         with:
           go-version: 'stable' # Latest stable version
           check-latest: true
+      - name: Mark the release latest only on the active branch
+        shell: bash
+        run: |
+          # master owns active_version, same source as the docker release workflows
+          active=$(git show origin/master:documentation/doc.yaml | awk '/^active_version:/ {print $2}')
+          [ -n "$active" ] || { echo "active_version not found on master"; exit 1; }
+          branch=$(echo "${GITHUB_REF_NAME#v}" | cut -d. -f-2)
+          if [ "$branch" = "$active" ]; then latest=true; else latest=false; fi
+          echo "tag branch $branch, active $active, make_latest $latest"
+          echo "MAKE_LATEST=$latest" >> "$GITHUB_ENV"
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
         with:

@@ -66,4 +66,6 @@ checksum:
   name_template: 'checksums.txt'
 release:
   draft: false
+  # set by the release workflow; a local run must never take the latest flag
+  make_latest: '{{ envOrDefault "MAKE_LATEST" "false" }}'
   name_template: '{{- if .IsSnapshot }}{{ .Tag }}-next{{ else }}HAProxy Ingress Controller v{{ .Version }}{{ end -}}'
