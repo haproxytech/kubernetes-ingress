@@ -15,7 +15,9 @@
 package routeacl
 
 import (
+	"maps"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/haproxytech/kubernetes-ingress/pkg/annotations"
@@ -161,6 +163,12 @@ func (suite *UseBackendSuite) UseBackendFixture() (eventChan chan k8ssync.SyncDa
 		},
 		Status: store.ADDED,
 	}
+	serviceClone := *service
+	serviceClone.Annotations = maps.Clone(service.Annotations)
+	serviceClone.Ports = slices.Clone(service.Ports)
+	serviceClone.Status = store.MODIFIED
+	serviceClone.Annotations["anyannotation"] = "anyvalue"
+
 	eventChan <- k8ssync.SyncDataEvent{SyncType: k8ssync.SERVICE, Namespace: service.Namespace, Data: service}
 
 	ingressClass := &store.IngressClass{
@@ -199,9 +207,6 @@ func (suite *UseBackendSuite) UseBackendFixture() (eventChan chan k8ssync.SyncDa
 	// The service is modified by the addition of an annotation.
 	// It should not duplicate this line in haproxy.cfg:
 	// use_backend ns_myappservice_https if { path -m beg / } { cookie(staging) -m found }
-	serviceClone := *service
-	serviceClone.Status = store.MODIFIED
-	serviceClone.Annotations["anyannotation"] = "anyvalue"
 	eventChan <- k8ssync.SyncDataEvent{SyncType: k8ssync.SERVICE, Namespace: serviceClone.Namespace, Data: &serviceClone}
 	controllerHasWorked := make(chan struct{})
 	eventChan <- k8ssync.SyncDataEvent{SyncType: k8ssync.COMMAND, EventProcessed: controllerHasWorked}
