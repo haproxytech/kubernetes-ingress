@@ -74,10 +74,10 @@ func (s *Service) scaleHAProxySrvs(backend *store.RuntimeBackend) {
 	if backend.HAProxySrvs == nil {
 		backend.HAProxySrvs = make(map[string]*store.HAProxySrv)
 	}
-	for endpoint := range backend.Endpoints {
-		name := endpoint.ComputeServerName()
+	for _, runtimeEndpoint := range store.SortedRuntimeEndpoints(backend.Endpoints) {
+		name := runtimeEndpoint.ComputeServerName()
 		backend.HAProxySrvs[name] = &store.HAProxySrv{
-			Name: name, Address: endpoint.Address, Port: endpoint.Port, Modified: true,
+			Name: name, Address: runtimeEndpoint.Address, Port: runtimeEndpoint.Port, Modified: true,
 		}
 	}
 	backend.Endpoints = map[store.RuntimeEndpoint]struct{}{}

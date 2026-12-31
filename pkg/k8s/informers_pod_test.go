@@ -34,7 +34,7 @@ func controllerPod() *corev1.Pod {
 
 func TestPodDeleteHandlerAcceptsTombstone(t *testing.T) {
 	eventChan := make(chan k8ssync.SyncDataEvent, 1)
-	handlers := podEventHandlers("haproxy-ingress", eventChan)
+	handlers := podEventHandlers(controllerPodMatcher{fallbackPrefix: "haproxy-ingress"}, eventChan)
 
 	// What client-go delivers when the watch missed the delete of the pod
 	require.NotPanics(t, func() {
@@ -49,7 +49,7 @@ func TestPodDeleteHandlerAcceptsTombstone(t *testing.T) {
 
 func TestPodDeleteHandlerIgnoresTombstoneWithoutPod(t *testing.T) {
 	eventChan := make(chan k8ssync.SyncDataEvent, 1)
-	handlers := podEventHandlers("haproxy-ingress", eventChan)
+	handlers := podEventHandlers(controllerPodMatcher{fallbackPrefix: "haproxy-ingress"}, eventChan)
 
 	require.NotPanics(t, func() {
 		handlers.DeleteFunc(cache.DeletedFinalStateUnknown{Key: "ns/unknown"})
@@ -59,7 +59,7 @@ func TestPodDeleteHandlerIgnoresTombstoneWithoutPod(t *testing.T) {
 
 func TestPodDeleteHandlerSendsPodDeletion(t *testing.T) {
 	eventChan := make(chan k8ssync.SyncDataEvent, 1)
-	handlers := podEventHandlers("haproxy-ingress", eventChan)
+	handlers := podEventHandlers(controllerPodMatcher{fallbackPrefix: "haproxy-ingress"}, eventChan)
 
 	handlers.DeleteFunc(controllerPod())
 

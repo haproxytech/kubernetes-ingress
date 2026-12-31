@@ -499,30 +499,31 @@ func (k k8s) getEndpointsInformer(eventChan chan k8ssync.SyncDataEvent, factory 
 	return informer
 }
 
-func (k *k8s) getPodInformer(namespace, podPrefix string, resyncPeriod time.Duration, eventChan chan k8ssync.SyncDataEvent) cache.Controller { //nolint:ireturn
-	watchlist := cache.NewListWatchFromClient(k.builtInClient.CoreV1().RESTClient(), "pods", namespace, fields.Nothing())
+func (k *k8s) getPodInformer(namespace string, podMatcher controllerPodMatcher, resyncPeriod time.Duration, eventChan chan k8ssync.SyncDataEvent) cache.Controller { //nolint:ireturn
+	watchlist := cache.NewListWatchFromClient(k.builtInClient.CoreV1().RESTClient(), "pods", namespace, controllerPodFieldSelector())
 	_, eController := cache.NewInformerWithOptions(
 		cache.InformerOptions{
 			ListerWatcher: watchlist,
 			ObjectType:    &corev1.Pod{},
 			ResyncPeriod:  resyncPeriod,
-			Handler:       podEventHandlers(podPrefix, eventChan),
+			Handler:       podEventHandlers(podMatcher, eventChan),
 		},
 	)
 
 	return eController
 }
 
-func podEventHandlers(podPrefix string, eventChan chan k8ssync.SyncDataEvent) cache.ResourceEventHandlerFuncs {
-	var prefix string
+// podEventHandlers reports the pod events of the pods that belong to this controller.
+func podEventHandlers(podMatcher controllerPodMatcher, eventChan chan k8ssync.SyncDataEvent) cache.ResourceEventHandlerFuncs {
 	return cache.ResourceEventHandlerFuncs{
 		AddFunc: func(obj interface{}) {
-			meta := obj.(*corev1.Pod).ObjectMeta
-			prefix, _ = utils.GetPodPrefix(meta.Name)
-			if prefix != podPrefix {
+			//revive:disable-next-line:unchecked-type-assertion
+			pod := obj.(*corev1.Pod)
+			if !podMatcher.matches(pod) {
 				return
 			}
-			item := store.PodEvent{Status: store.ADDED, Name: meta.Name, Namespace: meta.Namespace}
+			meta := pod.ObjectMeta
+			item := store.PodEvent{Status: store.ADDED, Name: meta.Name, Namespace: meta.Namespace, IP: pod.Status.PodIP}
 			eventChan <- ToSyncDataEvent(item, item, meta.UID, meta.ResourceVersion)
 		},
 		DeleteFunc: func(obj interface{}) {
@@ -536,11 +537,10 @@ func podEventHandlers(podPrefix string, eventChan chan k8ssync.SyncDataEvent) ca
 				logger.Errorf("%s: Invalid data from k8s api, %s", k8ssync.POD, obj)
 				return
 			}
-			meta := pod.ObjectMeta
-			prefix, _ = utils.GetPodPrefix(meta.Name)
-			if prefix != podPrefix {
+			if !podMatcher.matches(pod) {
 				return
 			}
+			meta := pod.ObjectMeta
 			item := store.PodEvent{Status: store.DELETED, Name: meta.Name, Namespace: meta.Namespace}
 			eventChan <- ToSyncDataEvent(item, item, meta.UID, meta.ResourceVersion)
 		},
@@ -550,15 +550,18 @@ func podEventHandlers(podPrefix string, eventChan chan k8ssync.SyncDataEvent) ca
 				logger.Errorf("%s: Invalid data from k8s api, %s", k8ssync.POD, newObj)
 				return
 			}
-			meta := pod.ObjectMeta
-			prefix, _ = utils.GetPodPrefix(meta.Name)
-			if prefix != podPrefix {
+			if !podMatcher.matches(pod) {
 				return
 			}
-			item := store.PodEvent{Status: store.MODIFIED, Name: meta.Name, Namespace: meta.Namespace}
+			meta := pod.ObjectMeta
+			item := store.PodEvent{Status: store.MODIFIED, Name: meta.Name, Namespace: meta.Namespace, IP: pod.Status.PodIP}
 			eventChan <- ToSyncDataEvent(item, item, meta.UID, meta.ResourceVersion)
 		},
 	}
+}
+
+func controllerPodFieldSelector() fields.Selector {
+	return fields.Everything()
 }
 
 func (k k8s) addIngressClassHandlers(eventChan chan k8ssync.SyncDataEvent, informer cache.SharedIndexInformer) {
