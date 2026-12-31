@@ -79,6 +79,7 @@ func (r *recorder) CrtListEntryAdd(crtList string, _ runtime.CrtListEntry) error
 // reload on every reconciliation.
 func TestSharedSecretConverges(t *testing.T) {
 	root := t.TempDir()
+	t.Cleanup(fs.RunDelayedFuncs)
 	dirs := map[string]string{}
 	for _, name := range []string{"frontend", "backend", "ca", "tcp"} {
 		dirs[name] = filepath.Join(root, name)
@@ -156,4 +157,74 @@ func TestSharedSecretConverges(t *testing.T) {
 	pass()
 	require.Equal(t, written, commands.count(), "a pass where nothing changed sends no runtime command")
 	require.False(t, instance.NeedReload(), "a pass where nothing changed must not reload")
+}
+
+func TestFailedDelayedCertWriteIsRetried(t *testing.T) {
+	fs.ClearDelayedFuncs()
+	t.Cleanup(fs.ClearDelayedFuncs)
+	root := t.TempDir()
+	dirs := map[string]string{}
+	for _, name := range []string{"frontend", "backend", "ca", "tcp"} {
+		dirs[name] = filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(dirs[name], 0o755))
+	}
+	repository, err := certs.New(certs.Env{
+		MainDir:     root,
+		FrontendDir: dirs["frontend"],
+		BackendDir:  dirs["backend"],
+		CaDir:       dirs["ca"],
+		TCPCRDir:    dirs["tcp"],
+	})
+	require.NoError(t, err)
+	commands := &recorder{}
+	repository.SetAPI(commands)
+
+	certV1 := []byte("-----BEGIN CERTIFICATE-----\nV1\n-----END CERTIFICATE-----")
+	keyV1 := []byte("-----BEGIN PRIVATE KEY-----\nV1\n-----END PRIVATE KEY-----")
+	certV2 := []byte("-----BEGIN CERTIFICATE-----\nV2\n-----END CERTIFICATE-----")
+	keyV2 := []byte("-----BEGIN PRIVATE KEY-----\nV2\n-----END PRIVATE KEY-----")
+
+	sec := &store.Secret{
+		Namespace: "web",
+		Name:      "retry-tls",
+		Data:      map[string][]byte{"tls.crt": certV1, "tls.key": keyV1},
+		Status:    store.ADDED,
+	}
+	certPath, err := repository.AddSecret(sec, certs.FT_CERT)
+	require.NoError(t, err)
+	fs.Writer.WaitUntilWritesDone()
+	fs.RunDelayedFuncs()
+
+	initialContent, err := os.ReadFile(certPath)
+	require.NoError(t, err)
+	require.Contains(t, string(initialContent), "V1")
+
+	// Update secret to V2; runtime succeeds and queues a delayed disk write.
+	sec.Data = map[string][]byte{"tls.crt": certV2, "tls.key": keyV2}
+	sec.Status = store.MODIFIED
+	_, err = repository.AddSecret(sec, certs.FT_CERT)
+	require.NoError(t, err)
+	fs.Writer.WaitUntilWritesDone()
+
+	// Make the frontend directory read-only so renameio.WriteFile fails on the first RunDelayedFuncs.
+	require.NoError(t, os.Chmod(dirs["frontend"], 0o555))
+	t.Cleanup(func() { _ = os.Chmod(dirs["frontend"], 0o755) })
+
+	instance.Reset()
+	fs.RunDelayedFuncs()
+	require.True(t, instance.NeedReload(), "failed delayed cert write must request a reload")
+
+	stillOld, err := os.ReadFile(certPath)
+	require.NoError(t, err)
+	require.Contains(t, string(stillOld), "V1")
+
+	// Restore directory permissions and run delayed funcs again: the re-queued write must succeed.
+	require.NoError(t, os.Chmod(dirs["frontend"], 0o755))
+	instance.Reset()
+	fs.RunDelayedFuncs()
+	require.False(t, instance.NeedReload(), "successful retry must not request another reload")
+
+	updatedContent, err := os.ReadFile(certPath)
+	require.NoError(t, err)
+	require.Contains(t, string(updatedContent), "V2")
 }

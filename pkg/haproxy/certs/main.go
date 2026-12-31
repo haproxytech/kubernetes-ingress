@@ -411,6 +411,18 @@ func (c *certs) writeSecret(secret *store.Secret, cert *cert, isCa bool) (err er
 
 func (c *certs) writeCert(filename string, content []byte, isCa bool) error {
 	fs.Writer.Write(func() {
+		var writeDelayed func()
+		writeDelayed = func() {
+			err := renameio.WriteFile(filename, content, 0o666)
+			if err != nil {
+				logger.Error(err)
+				fs.AddDelayedFuncIfAbsent(filename, writeDelayed)
+				instance.Reload("Delayed write of cert file '%s' failed: %s", filename, certErrorForLog(err))
+				return
+			}
+			utils.GetLogger().Debugf("Delayed writing cert on disk ok [%s] ", filename)
+		}
+
 		if _, err := os.Stat(filename); err != nil {
 			// If file does not exist, contrary to the map files, it's not working to create an empty file.
 			// There need to be a valid certificate file.
@@ -418,11 +430,15 @@ func (c *certs) writeCert(filename string, content []byte, isCa bool) error {
 			// Then, on update, it will be written with the delayed function.
 			if !os.IsNotExist(err) {
 				logger.Error(err)
+				fs.AddDelayedFuncIfAbsent(filename, writeDelayed)
+				instance.Reload("Stat of cert file '%s' failed: %s", filename, certErrorForLog(err))
 				return
 			}
 			err := renameio.WriteFile(filename, content, 0o666)
 			if err != nil {
 				logger.Error(err)
+				fs.AddDelayedFuncIfAbsent(filename, writeDelayed)
+				instance.Reload("Initial write of cert file '%s' failed: %s", filename, certErrorForLog(err))
 				return
 			}
 			utils.GetLogger().Debugf("cert written on disk[%s]", filename)
@@ -437,14 +453,7 @@ func (c *certs) writeCert(filename string, content []byte, isCa bool) error {
 		}
 
 		// In runtime failed or did succeed, it needs to be written on disk.
-		fs.AddDelayedFunc(filename, func() {
-			err := renameio.WriteFile(filename, content, 0o666)
-			if err != nil {
-				logger.Error(err)
-				return
-			}
-			utils.GetLogger().Debugf("Delayed writing cert on disk ok [%s] ", filename)
-		})
+		fs.AddDelayedFunc(filename, writeDelayed)
 	})
 
 	return nil

@@ -34,15 +34,38 @@ func AddDelayedFunc(name string, f func()) {
 	delayedFunc[name] = f
 }
 
-func RunDelayedFuncs() {
+// AddDelayedFuncIfAbsent registers f under name only if no newer delayed func
+// is already queued for name.
+func AddDelayedFuncIfAbsent(name string, f func()) {
 	muDelayed.Lock()
 	defer muDelayed.Unlock()
 	if delayedFunc == nil {
+		delayedFunc = make(map[string]func())
+	}
+	if _, exists := delayedFunc[name]; !exists {
+		delayedFunc[name] = f
+	}
+}
+
+// ClearDelayedFuncs removes all pending delayed functions.
+func ClearDelayedFuncs() {
+	muDelayed.Lock()
+	defer muDelayed.Unlock()
+	clear(delayedFunc)
+}
+
+func RunDelayedFuncs() {
+	muDelayed.Lock()
+	if len(delayedFunc) == 0 {
+		muDelayed.Unlock()
 		return
 	}
-	for _, f := range delayedFunc {
+	pending := delayedFunc
+	delayedFunc = make(map[string]func())
+	muDelayed.Unlock()
+
+	for _, f := range pending {
 		delayedWriter.Write(f)
 	}
-	clear(delayedFunc)
 	delayedWriter.WaitUntilWritesDone()
 }
